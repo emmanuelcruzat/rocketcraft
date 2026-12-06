@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RocketCraft · Learn rocketry</title>
+  <meta name="description" content="RocketCraft: lessons, quizzes, a flight simulator, and a community for model and high-power rocketry.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚀</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <a class="skip" href="#app">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">🚀</span>RocketCraft</a>
+      <button class="menu-btn" data-action="menu" aria-label="Menu">☰</button>
+      <nav class="site-nav">
+        <a href="#/learn" data-nav="learn">Learn</a>
+        <a href="#/simulator" data-nav="simulator">Simulator</a>
+        <a href="#/forum" data-nav="forum">Forum</a>
+        <a href="#/friends" data-nav="friends">Friends</a>
+        <span class="xp-chip" id="nav-xp">0 XP</span>
+      </nav>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>© 2026 RocketCraft · Prototype build</span>
+      <span class="muted">Always follow the NAR or Tripoli safety code. <a href="#" id="reset-progress">Reset demo progress</a></span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
