@@ -1,6 +1,6 @@
 # RocketCraft: MVP prototype
 
-A static prototype of RocketCraft with a landing page, a learner dashboard, a three-lesson module, a quiz system, and frontend UI for the forum and friends features. It has no build step, no back end, and no account system. Progress, posts, and friends are saved in the browser's `localStorage`.
+A static prototype of RocketCraft with a landing page, a course catalog with unlockable courses, two full courses with equations and quizzes, a rocket design and flight simulator, and frontend UI for the forum and friends features. It has no build step, no back end, and no real accounts: the login and plans pages are mockups. Progress, posts, friends, and rocket designs are saved in the browser's `localStorage`.
 
 ## Run locally
 Open `index.html` in a browser. That's all you need.
@@ -15,11 +15,29 @@ Open `index.html` in a browser. That's all you need.
 |---|---|
 | `index.html` | Page shell: header, footer, and script tags |
 | `css/style.css` | All styles |
-| `js/data.js` | Course content, quiz questions, achievements, and sample forum and friends data |
+| `js/data.js` | Courses and what unlocks them, plans, achievements, and sample forum and friends data |
+| `js/lessons.js` | Lesson text, figures, and quizzes |
+| `js/math.js` | Turns LaTeX-style equations into MathML |
+| `js/pan-zoom.js` | Dragging and zooming for the course flowchart |
+| `js/altitudes.js` | Altitude chart, with the rockets on it and their sources |
 | `js/app.js` | Hash router, views, quiz engine, progress tracking, and forum and friends interactions |
+| `js/sim.js` | Simulator physics: mass, stability, drag, and flight |
+| `js/sim-ui.js` | Simulator workspace: canvas, popup editor, checks, replay, charts, and motor comparison |
+| `js/motors.js` | Motor specs and thrust curves from ThrustCurve.org |
 
 ## Routes
-`#/` landing · `#/learn` dashboard · `#/module/:id` · `#/lesson/:module/:lesson` · `#/quiz/:module` · `#/forum` · `#/forum/c/:category` · `#/forum/t/:thread` · `#/friends` · `#/simulator` (placeholder)
+`#/` landing · `#/learn` dashboard · `#/course` course catalog · `#/module/:id` · `#/lesson/:module/:lesson` · `#/quiz/:module` · `#/forum` · `#/forum/c/:category` · `#/forum/t/:thread` · `#/friends` · `#/simulator` · `#/altitudes` · `#/plans` · `#/login` · `#/signup`
+
+## Simulator
+The simulator is a simplified take on OpenRocket. It adds up mass and CG from the parts, finds the CP with the Barrowman equations, estimates drag from the rocket's shape, and steps the flight through time with wind.
+
+Rockets can have several body tubes, transitions, fin sets, masses, parachutes, and streamers, including dual deployment. It leaves out some things OpenRocket has: multiple stages, motor clusters, rotation (a stable rocket is assumed to point into the airflow), and drag near or above the speed of sound. Use OpenRocket for a real certification flight.
 
 ## Adding content
-Add lessons, or a whole new module, to `js/data.js`. Set a module's `available: true` and give it `lessons` and a `quiz` to unlock it on the dashboard.
+**A lesson:** add it to its course in `js/lessons.js`. Use `needs` to list the lessons that must come first. The lesson map and the quiz lock work themselves out from that.
+
+**A lesson's discussion:** every lesson ends with one. Add an opening question and sample comments under `discussions` in `js/data.js`.
+
+**Equations:** write `$...$` for inline math and `$$...$$` for a separate line, using the LaTeX commands listed at the top of `js/math.js`.
+
+**A course:** add its lessons and quiz to `js/lessons.js`. Then, in `js/data.js`, replace the planned course's `topics` with the new content and set `available: true`, following the first two courses. `requires` controls what unlocks it, and `at` sets its [column, row] on the flowchart. If an arrow skips a column, keep that row empty in between so it doesn't run behind a card.

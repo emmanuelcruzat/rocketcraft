@@ -16,10 +16,13 @@
       <button class="menu-btn" data-action="menu" aria-label="Menu">☰</button>
       <nav class="site-nav">
         <a href="#/learn" data-nav="learn">Learn</a>
+        <a href="#/course" data-nav="course">Courses</a>
         <a href="#/simulator" data-nav="simulator">Simulator</a>
+        <a href="#/altitudes" data-nav="altitudes">Altitudes</a>
         <a href="#/forum" data-nav="forum">Forum</a>
         <a href="#/friends" data-nav="friends">Friends</a>
         <span class="xp-chip" id="nav-xp">0 XP</span>
+        <details class="user-menu" id="user-menu"></details>
       </nav>
     </div>
   </header>
@@ -29,13 +32,20 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <span>© 2026 RocketCraft · Prototype build</span>
-      <span class="muted">Always follow the NAR or Tripoli safety code. <a href="#" id="reset-progress">Reset demo progress</a></span>
+      <span class="muted">Always follow the NAR or Tripoli safety code. <a href="#/plans">Plans</a> · <a href="#" id="reset-progress">Reset demo progress</a></span>
     </div>
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="js/motors.js"></script>
+  <script src="js/math.js"></script>
+  <script src="js/lessons.js"></script>
   <script src="js/data.js"></script>
+  <script src="js/sim.js"></script>
+  <script src="js/sim-ui.js"></script>
+  <script src="js/pan-zoom.js"></script>
+  <script src="js/altitudes.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

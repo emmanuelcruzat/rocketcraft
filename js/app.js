@@ -19,17 +19,25 @@
       achievements: {},  // id -> ISO date earned
       xp: 0,
       posts: [],         // threads the user started
-      replies: {},       // threadId -> [reply]
+      replies: {},       // threadId or "moduleId/lessonId" -> [reply]
       votes: {},         // "threadId" or "threadId/index" -> 1
       friends: D.friends.slice(),
       requests: D.friendRequests.slice(),
-      sent: []
+      sent: [],
+      sim: { current: null, saved: [] }, // simulator designs
+      user: null         // mock login: { name, email }, or null for a guest
     };
   }
 
   function loadState() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE_KEY));
+      // This lesson was split into three, so carry its progress over.
+      const old = "fundamentals/stability-motors";
+      if (saved && saved.lessonsDone && saved.lessonsDone[old]) {
+        delete saved.lessonsDone[old];
+        ["stability", "motors", "safety"].forEach(l => { saved.lessonsDone["fundamentals/" + l] = true; });
+      }
       return Object.assign(defaultState(), saved || {});
     } catch (e) {
       return defaultState();
@@ -50,7 +58,7 @@
 
   function moduleById(id) { return D.modules.find(m => m.id === id); }
   function userByHandle(h) {
-    if (h === D.me.handle) return { handle: h, name: D.me.name, club: "", xp: state.xp };
+    if (h === D.me.handle) return { handle: h, name: state.user ? state.user.name : D.me.name, club: "", xp: state.xp };
     return D.users.find(u => u.handle === h) || { handle: h, name: h, club: "", xp: 0 };
   }
 
@@ -75,13 +83,49 @@
   }
 
   function moduleProgress(m) {
-    if (!m.lessons.length) return { done: 0, total: 0, pct: 0 };
+    if (!m.available) return { done: 0, total: 0, pct: 0 };
     const done = m.lessons.filter(l => state.lessonsDone[m.id + "/" + l.id]).length;
-    const quizPassed = (state.quizBest[m.id] || 0) >= m.quiz.passPercent;
     const total = m.lessons.length + 1;
-    const count = done + (quizPassed ? 1 : 0);
-    return { done, total, count, quizPassed, pct: Math.round((count / total) * 100) };
+    const passed = quizPassed(m), count = done + (passed ? 1 : 0);
+    return { done, total, count, quizPassed: passed, pct: Math.round((count / total) * 100) };
   }
+
+  // ---------- Courses and unlocking ----------
+
+  // Every lesson and quiz is a step. A step unlocks when the steps it requires
+  // are done. A course's first lessons require the quizzes of the courses before it.
+  const quizId = modId => modId + "/quiz";
+  const steps = D.modules.flatMap(m => {
+    const before = m.requires.map(quizId);
+    const list = m.available
+      ? m.lessons.map(l => ({ id: m.id + "/" + l.id, module: m.id, lesson: l.id, icon: l.icon, title: l.title, kind: `Lesson · ${l.minutes} min`, summary: l.summary, href: `#/lesson/${m.id}/${l.id}`, requires: l.needs ? l.needs.map(x => m.id + "/" + x) : before }))
+      : m.topics.map(([icon, title], i) => ({ id: m.id + "/" + i, module: m.id, icon, title, kind: "Planned lesson", summary: "", requires: i ? [m.id + "/" + (i - 1)] : before }));
+    // The quiz comes after every lesson that nothing else in the course builds on.
+    const ends = list.filter(s => !list.some(o => o.requires.includes(s.id)));
+    return list.concat({
+      id: quizId(m.id), module: m.id, quiz: true, icon: "🎯", title: `${m.title} Quiz`, kind: "Quiz", href: "#/quiz/" + m.id, requires: ends.map(s => s.id),
+      summary: m.quiz ? `${m.quiz.questions.length} questions. Pass with ${m.quiz.passPercent}%.` : ""
+    });
+  });
+  function stepById(id) { return steps.find(s => s.id === id); }
+  function quizPassed(m) { return m.available && (state.quizBest[m.id] || 0) >= m.quiz.passPercent; }
+  function stepDone(s) { return s.quiz ? quizPassed(moduleById(s.module)) : !!state.lessonsDone[s.id]; }
+
+  // "done", "open", "locked" (prerequisites unfinished) or "soon" (not written yet)
+  function stepStatus(s) {
+    if (!moduleById(s.module).available) return "soon";
+    if (stepDone(s)) return "done";
+    return s.requires.every(id => stepDone(stepById(id))) ? "open" : "locked";
+  }
+  function courseStatus(m) {
+    if (!m.available) return "soon";
+    if (quizPassed(m)) return "done";
+    return m.requires.every(id => quizPassed(moduleById(id))) ? "open" : "locked";
+  }
+  function isLocked(s) { return stepStatus(s) === "locked"; }
+  function missingFor(s) { return s.requires.map(stepById).filter(r => !stepDone(r)); }
+  function courseMinutes(m) { return m.lessons.reduce((a, l) => a + l.minutes, 0); }
+  const statusText = { done: "Completed", open: "Ready to start", locked: "Locked", soon: "Coming soon" };
 
   function progressBar(pct, label) {
     return `<div class="progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(label || "Progress")}"><span style="width:${pct}%"></span></div>`;
@@ -120,7 +164,7 @@
         <a class="btn btn-primary btn-lg" href="#/learn">Start learning, it's free</a>
         <a class="btn btn-ghost btn-lg" href="#/forum">Browse the forum</a>
       </div>
-      <p class="fine">Preview build: Module 1 is open now. No account needed.</p>
+      <p class="fine">Preview build: the first two courses are open now. No account needed.</p>
     </div>
     <div class="hero-art" aria-hidden="true">
       <svg viewBox="0 0 200 260" class="hero-rocket">
@@ -144,9 +188,9 @@
 <section class="container section">
   <h2 class="section-title">Everything a new rocketeer needs, in one place</h2>
   <div class="grid grid-4">
-    <div class="feature"><div class="feature-icon">📘</div><h3>Guided lessons</h3><p>Short, focused readings that build from Newton's laws to high-power certification.</p></div>
-    <div class="feature"><div class="feature-icon">🎯</div><h3>Quizzes and achievements</h3><p>Check what you've learned, earn XP, and track your progress through each module.</p></div>
-    <div class="feature"><div class="feature-icon">🛰️</div><h3>Flight simulator</h3><p>Design a rocket and predict its altitude and stability before you build. <em>Coming soon.</em></p></div>
+    <div class="feature"><div class="feature-icon">📘</div><h3>Guided lessons</h3><p>Focused lessons with real equations and worked examples, from Newton's laws to high-power certification.</p></div>
+    <div class="feature"><div class="feature-icon">🎯</div><h3>Quizzes and achievements</h3><p>Check what you've learned, earn XP, and track your progress through each course.</p></div>
+    <div class="feature"><div class="feature-icon">🛰️</div><h3>Flight simulator</h3><p>Design a rocket and predict its altitude and stability before you build.</p></div>
     <div class="feature"><div class="feature-icon">💬</div><h3>Community forum</h3><p>Ask build questions, share launch reports, and connect with clubs near you.</p></div>
   </div>
 </section>
@@ -155,13 +199,13 @@
   <div class="container section split">
     <div>
       <p class="eyebrow">Available now</p>
-      <h2>Module ${m.number}: ${esc(m.title)}</h2>
+      <h2>${esc(m.title)}</h2>
       <p>${esc(m.blurb)}</p>
       <ol class="lesson-mini">
         ${m.lessons.map(l => `<li><strong>${esc(l.title)}</strong> <span class="muted">· ${l.minutes} min</span></li>`).join("")}
-        <li><strong>Module quiz</strong> <span class="muted">· ${m.quiz.questions.length} questions</span></li>
+        <li><strong>Course quiz</strong> <span class="muted">· ${m.quiz.questions.length} questions</span></li>
       </ol>
-      <a class="btn btn-primary" href="#/module/${m.id}">Open Module 1</a>
+      <a class="btn btn-primary" href="#/module/${m.id}">Open the course</a>
     </div>
     <div class="card audience">
       <h3>Built for</h3>
@@ -173,20 +217,14 @@
 
 <section class="container section cta">
   <h2>Ready for liftoff?</h2>
-  <p class="lead">Start with Module 1. It takes about ${m.minutes} minutes.</p>
+  <p class="lead">Start with ${esc(m.title)}. It takes about ${courseMinutes(m)} minutes.</p>
   <a class="btn btn-primary btn-lg" href="#/learn">Go to my dashboard</a>
 </section>`;
   }
 
   function viewDashboard() {
     const earned = D.achievements.filter(a => state.achievements[a.id]);
-    // Continue where the user left off: first unfinished lesson, else the quiz.
-    let next = null;
-    for (const m of D.modules.filter(x => x.available)) {
-      const l = m.lessons.find(l => !state.lessonsDone[m.id + "/" + l.id]);
-      if (l) { next = { href: `#/lesson/${m.id}/${l.id}`, label: l.title, mod: m }; break; }
-      if (!moduleProgress(m).quizPassed) { next = { href: `#/quiz/${m.id}`, label: "Module quiz", mod: m }; break; }
-    }
+    const step = nextStep(), next = step && { href: step.href, label: step.title, mod: moduleById(step.module) };
 
     return `
 <div class="container page">
@@ -205,18 +243,21 @@
   ${next ? `
   <a class="card continue" href="${next.href}">
     <div>
-      <p class="eyebrow">Continue · Module ${next.mod.number}</p>
+      <p class="eyebrow">Continue · ${esc(next.mod.title)}</p>
       <h2>${esc(next.label)}</h2>
     </div>
     <span class="btn btn-primary">Continue →</span>
   </a>` : `
   <div class="card continue done">
-    <div><p class="eyebrow">All caught up</p><h2>You've finished every available module 🎉</h2><p class="muted">New modules are on the way.</p></div>
+    <div><p class="eyebrow">All caught up</p><h2>You've finished every available course 🎉</h2><p class="muted">New courses are on the way.</p></div>
   </div>`}
 
-  <h2 class="section-title left">Modules</h2>
-  <div class="grid grid-2">
-    ${D.modules.map(moduleCard).join("")}
+  <div class="title-row">
+    <h2 class="section-title left">Your courses</h2>
+    <a class="btn btn-ghost btn-sm" href="#/course">See all courses</a>
+  </div>
+  <div class="course-grid">
+    ${D.modules.filter(m => m.available).map(courseCard).join("")}
   </div>
 
   <h2 class="section-title left">Achievements</h2>
@@ -231,66 +272,174 @@
 </div>`;
   }
 
-  function moduleCard(m) {
-    if (!m.available) {
-      return `
-<div class="card module-card locked">
-  <div class="module-num">${m.number}</div>
-  <div class="module-body">
-    <h3>${esc(m.title)}</h3>
-    <p class="muted">${esc(m.blurb)}</p>
-    <div class="meta"><span class="pill">${m.level}</span><span class="pill pill-soon">Coming soon</span></div>
+  function courseCard(m) {
+    const status = courseStatus(m), p = moduleProgress(m);
+    const lessons = (m.available ? m.lessons : m.topics).length + " lessons";
+    const needs = m.requires.map(id => moduleById(id).title).join(", ").replace(/, ([^,]*)$/, " and $1");
+    const foot = status === "soon" ? `<span>${lessons}</span><span class="pill pill-soon">Coming soon</span>`
+      : status === "locked" ? `<span class="course-needs">🔒 Pass ${esc(needs)} first</span>`
+      : `<span>${lessons}</span><span>${courseMinutes(m)} min</span><span>${status === "done" ? "✓ Completed" : p.pct + "% done"}</span>`;
+    return `
+<a class="course-card ${status}" href="#/module/${m.id}">
+  <span class="course-cover" style="--c1:${m.colors[0]};--c2:${m.colors[1]}" aria-hidden="true">${m.icon}</span>
+  <span class="course-info">
+    <span class="course-level">${m.level}</span>
+    <strong>${esc(m.title)}</strong>
+    <span class="course-blurb">${esc(m.blurb)}</span>
+    <span class="course-foot">${foot}</span>
+  </span>
+  ${status === "open" && p.pct ? `<span class="course-bar" style="width:${p.pct}%"></span>` : ""}
+</a>`;
+  }
+
+  // Every course on one big flowchart, with arrows showing what unlocks what.
+  // pan-zoom.js lets you move around it.
+  const FLOW = { cw: 392, ch: 136, gx: 72, gy: 28 };
+  const flowX = m => m.at[0] * (FLOW.cw + FLOW.gx), flowY = m => m.at[1] * (FLOW.ch + FLOW.gy);
+  let flowView = {}; // where the user left the flowchart
+
+  function courseFlow() {
+    const { cw, ch, gx } = FLOW;
+    const W = Math.max(...D.modules.map(flowX)) + cw, H = Math.max(...D.modules.map(flowY)) + ch;
+    const edges = D.modules.flatMap(m => m.requires.map(id => {
+      const from = moduleById(id), lit = quizPassed(from);
+      // Run level until the last gap, then bend, so longer arrows only need their row kept clear.
+      const x0 = flowX(from) + cw, y0 = flowY(from) + ch / 2, x1 = flowX(m) - 6, y1 = flowY(m) + ch / 2, start = flowX(m) - gx, bend = x1 - 14, mid = (start + bend) / 2;
+      return `<path class="${lit ? "lit" : ""}" marker-end="url(#${lit ? "flow-lit" : "flow-arrow"})" d="M${x0} ${y0}H${start}C${mid} ${y0} ${mid} ${y1} ${bend} ${y1}H${x1}"/>`;
+    }));
+    return `
+<div class="flow" style="width:${W}px;height:${H}px">
+  <svg width="${W}" height="${H}" aria-hidden="true"><defs>${[["flow-arrow", "#8d9ab5"], ["flow-lit", "#1f9d55"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="${c}"/></marker>`).join("")}</defs>${edges.join("")}</svg>
+  ${D.modules.map(m => `<div class="flow-item" style="left:${flowX(m)}px;top:${flowY(m)}px;width:${cw}px;height:${ch}px">${courseCard(m)}</div>`).join("")}
+</div>`;
+  }
+
+  function mountFlow() {
+    const next = nextStep(), m = next ? moduleById(next.module) : D.modules[0];
+    window.RC_PAN_ZOOM(app.querySelector(".flow-view"), app.querySelector(".flow"), {
+      view: flowView, focus: { x: flowX(m), y: flowY(m), w: FLOW.cw, h: FLOW.ch }
+    });
+  }
+
+  function nextStep() { return steps.find(s => stepStatus(s) === "open"); }
+
+  function viewCourses() {
+    const next = nextStep(), ready = D.modules.filter(m => m.available);
+    return `
+<div class="flow-page">
+  <div class="container dash-head">
+    <div><h1>Courses</h1><p class="muted">${ready.length} open now, ${D.modules.length - ready.length} on the way. Pass a course's quiz to unlock the next ones.</p></div>
+    ${next ? `<a class="btn btn-primary" href="${next.href}">${Object.keys(state.lessonsDone).length ? "Continue" : "Start"}: ${esc(next.title)} →</a>` : ""}
+  </div>
+  <div class="flow-view" tabindex="0" role="group" aria-label="Course flowchart. Arrow keys move, plus and minus zoom, zero shows everything.">
+    ${courseFlow()}
+    <div class="flow-zoom">
+      <button class="tool" data-zoom="in" aria-label="Zoom in">+</button>
+      <button class="tool" data-zoom="out" aria-label="Zoom out">−</button>
+      <button class="tool" data-zoom="fit" aria-label="Show all courses">Fit</button>
+    </div>
   </div>
 </div>`;
-    }
-    const p = moduleProgress(m);
+  }
+
+  // The lessons of one course as a tree, laid out in rows by how deep they are.
+  function lessonMap(m) {
+    const mine = steps.filter(s => s.module === m.id), inside = s => s.requires.map(id => mine.find(o => o.id === id)).filter(Boolean);
+    const depth = s => inside(s).reduce((d, r) => Math.max(d, depth(r) + 1), 0);
+    const place = {};
+    mine.forEach(s => {
+      const row = depth(s), peers = mine.filter(o => depth(o) === row);
+      place[s.id] = { x: (peers.indexOf(s) + 0.5) / peers.length * 100, y: 80 + row * 165 };
+    });
+    const height = Math.max(...Object.values(place).map(p => p.y)) + 250, current = mine.find(s => stepStatus(s) === "open");
+    const edges = mine.flatMap(s => inside(s).map(r => {
+      // Run straight down past the label, then curve across.
+      const a = place[r.id], b = place[s.id], y0 = a.y + 80, mid = (y0 + b.y - 38) / 2;
+      return `<path class="${stepStatus(s) === "soon" ? "soon" : stepDone(r) ? "lit" : ""}" d="M${a.x} ${a.y} V${y0} C${a.x} ${mid} ${b.x} ${mid} ${b.x} ${b.y - 38}"/>`;
+    }));
     return `
-<a class="card module-card" href="#/module/${m.id}">
-  <div class="module-num">${m.number}</div>
-  <div class="module-body">
-    <h3>${esc(m.title)}</h3>
-    <p class="muted">${esc(m.blurb)}</p>
-    <div class="meta"><span class="pill">${m.level}</span><span class="muted small">${m.lessons.length} lessons + quiz · ${m.minutes} min</span></div>
-    ${progressBar(p.pct, m.title + " progress")}
-    <span class="small muted">${p.pct}% complete</span>
-  </div>
-</a>`;
+<div class="map" style="height:${height}px">
+  <svg class="map-edges" viewBox="0 0 100 ${height}" preserveAspectRatio="none" aria-hidden="true">${edges.join("")}</svg>
+  ${mine.map(s => {
+    const st = stepStatus(s), p = place[s.id], label = s.quiz ? "Course quiz" : s.title;
+    return `<button class="node ${st} ${s.quiz ? "quiz" : ""} ${s === current ? "current" : ""}" style="left:${p.x}%;top:${p.y}px"
+      data-action="node" data-node="${s.id}" data-x="${p.x}" data-y="${p.y}" aria-expanded="false" aria-label="${esc(label)}: ${statusText[st]}">
+      ${s === current ? `<span class="node-start">Start</span>` : ""}
+      <span class="node-dot">${s.icon}${st === "done" ? `<span class="node-mark">✓</span>` : st === "locked" ? `<span class="node-mark">🔒</span>` : ""}</span>
+      <span class="node-label">${esc(label)}</span>
+    </button>`;
+  }).join("")}
+</div>`;
+  }
+
+  function nodePopover(btn) {
+    const s = stepById(btn.dataset.node), st = stepStatus(s);
+    let action;
+    if (st === "soon") action = `<span class="pill pill-soon">Coming soon</span>`;
+    else if (st === "locked") action = `<p class="small node-need">🔒 Finish first:${missingFor(s).map(r => `<br><strong>${esc(r.title)}</strong>`).join("")}</p>`;
+    else action = `<a class="btn btn-primary block" href="${s.href}">${st === "done" ? (s.quiz ? "Retake quiz" : "Review lesson") : (s.quiz ? "Take quiz" : "Start lesson")}</a>`;
+    return `<div class="node-pop" style="--x:${btn.dataset.x}%;top:${Number(btn.dataset.y) + 46}px">
+      <p class="eyebrow">${esc(s.kind)}</p>
+      <h3>${esc(s.title)}</h3>
+      ${s.summary ? `<p class="small muted">${esc(s.summary)}</p>` : ""}
+      ${action}
+    </div>`;
+  }
+
+  function closeNode() {
+    const pop = app.querySelector(".node-pop");
+    if (!pop) return null;
+    const btn = pop.previousElementSibling;
+    btn.setAttribute("aria-expanded", "false");
+    pop.remove();
+    return btn;
+  }
+
+  function viewLocked(s) {
+    return `
+<div class="container page narrow center">
+  <div class="sim-art" aria-hidden="true">🔒</div>
+  <h1>${esc(s.title)} is locked</h1>
+  <p class="lead">Finish ${missingFor(s).map(r => `<strong>${esc(r.title)}</strong>`).join(" and ")} first.</p>
+  <a class="btn btn-primary" href="#/module/${s.module}">Back to the course</a>
+</div>`;
   }
 
   function viewModule(id) {
     const m = moduleById(id);
-    if (!m || !m.available) return viewNotFound();
-    const p = moduleProgress(m);
-    const best = state.quizBest[m.id];
+    if (!m) return viewNotFound();
+    const status = courseStatus(m), p = moduleProgress(m), best = state.quizBest[m.id], mine = steps.filter(s => s.module === m.id);
+    const needs = m.requires.map(moduleById).filter(x => !quizPassed(x));
+    const unlocks = D.modules.filter(x => x.requires.includes(m.id));
+    const link = x => `<a href="#/module/${x.id}">${esc(x.title)}</a>`;
     return `
-<div class="container page narrow">
-  <nav class="crumbs"><a href="#/learn">Dashboard</a> / <span>Module ${m.number}</span></nav>
-  <p class="eyebrow">Module ${m.number} · ${m.level}</p>
-  <h1>${esc(m.title)}</h1>
+<div class="course-hero" style="--c1:${m.colors[0]};--c2:${m.colors[1]}"><div class="container">
+  <nav class="crumbs"><a href="#/course">Courses</a> / <span>${esc(m.title)}</span></nav>
+  <h1><span aria-hidden="true">${m.icon}</span> ${esc(m.title)}</h1>
   <p class="lead">${esc(m.blurb)}</p>
-  ${progressBar(p.pct, "Module progress")}
-  <p class="small muted">${p.count} of ${p.total} steps complete</p>
-
-  <ol class="steps">
-    ${m.lessons.map((l, i) => {
-      const done = state.lessonsDone[m.id + "/" + l.id];
-      return `
-      <li class="step ${done ? "done" : ""}">
-        <a href="#/lesson/${m.id}/${l.id}">
-          <span class="step-dot">${done ? "✓" : i + 1}</span>
-          <span class="step-text"><strong>${esc(l.title)}</strong><span class="muted small">${esc(l.summary)} · ${l.minutes} min read</span></span>
-          <span class="step-go">${done ? "Review" : "Start"}</span>
-        </a>
-      </li>`;
-    }).join("")}
-    <li class="step quiz-step ${p.quizPassed ? "done" : ""}">
-      <a href="#/quiz/${m.id}">
-        <span class="step-dot">${p.quizPassed ? "✓" : "?"}</span>
-        <span class="step-text"><strong>Module quiz</strong><span class="muted small">${m.quiz.questions.length} questions · pass with ${m.quiz.passPercent}%${best != null ? ` · best score ${best}%` : ""}</span></span>
-        <span class="step-go">${best != null ? "Retake" : "Take quiz"}</span>
-      </a>
-    </li>
-  </ol>
+  <p class="course-facts"><span>${m.level}</span>${m.available ? `<span>${m.lessons.length} lessons</span><span>${m.quiz.questions.length}-question quiz</span><span>About ${courseMinutes(m)} minutes</span>` : `<span>Coming soon</span>`}</p>
+</div></div>
+<div class="container page course-page">
+  <section>
+    ${status === "soon" ? `<div class="card notice">This course isn't written yet. These are the planned lessons.</div>`
+      : status === "locked" ? `<div class="card notice">🔒 Pass the ${needs.map(link).join(" and ")} quiz to unlock this course.</div>`
+      : `${progressBar(p.pct, "Course progress")}<p class="small muted">${p.count} of ${p.total} steps complete</p>`}
+    <ol class="steps">
+      ${mine.map((s, i) => {
+        const st = stepStatus(s), l = s.lesson && m.lessons.find(x => x.id === s.lesson);
+        const title = s.quiz ? "Course quiz" : s.title;
+        const sub = s.quiz ? s.summary + (best != null ? ` Best score ${best}%.` : "") : l ? `${l.summary} · ${l.minutes} min` : "";
+        const go = st === "soon" ? "" : st === "locked" ? "🔒 Locked" : st === "done" ? (s.quiz ? "Retake" : "Review") : s.quiz ? "Take quiz" : "Start";
+        const inner = `<span class="step-dot">${st === "done" ? "✓" : s.quiz ? "?" : i + 1}</span><span class="step-text"><strong>${esc(title)}</strong>${sub ? `<span class="muted small">${esc(sub)}</span>` : ""}</span><span class="step-go">${go}</span>`;
+        return `<li class="step ${s.quiz ? "quiz-step" : ""} ${st}">${st === "soon" ? `<div>${inner}</div>` : `<a href="${s.href}">${inner}</a>`}</li>`;
+      }).join("")}
+    </ol>
+    ${unlocks.length ? `<p class="small muted">Leads to ${unlocks.map(link).join(", ").replace(/, ([^,]*)$/, " and $1")}.</p>` : ""}
+  </section>
+  <section class="card">
+    <h2>Lesson map</h2>
+    ${lessonMap(m)}
+  </section>
 </div>`;
   }
 
@@ -300,33 +449,38 @@
     const idx = m.lessons.findIndex(l => l.id === lessonId);
     if (idx < 0) return viewNotFound();
     const l = m.lessons[idx];
+    const step = stepById(m.id + "/" + l.id);
+    if (isLocked(step)) return viewLocked(step);
     const prev = m.lessons[idx - 1];
-    const nextL = m.lessons[idx + 1];
+    // Lessons can be taken out of order, so after the last one go back to any
+    // that were skipped before offering the quiz.
+    const nextL = m.lessons[idx + 1] || m.lessons.find(x => x !== l && !state.lessonsDone[m.id + "/" + x.id]);
     const done = state.lessonsDone[m.id + "/" + l.id];
     const nextHref = nextL ? `#/lesson/${m.id}/${nextL.id}` : `#/quiz/${m.id}`;
-    const nextLabel = nextL ? `Next: ${esc(nextL.title)}` : "Take the module quiz";
+    const nextLabel = nextL ? `Next: ${esc(nextL.title)}` : "Take the course quiz";
 
     return `
 <div class="container page lesson-layout">
   <aside class="lesson-nav">
-    <a class="small muted" href="#/module/${m.id}">← Module ${m.number}</a>
+    <a class="small muted" href="#/module/${m.id}">← Course overview</a>
     <h4>${esc(m.title)}</h4>
     <ol>
       ${m.lessons.map(x => `<li class="${x.id === l.id ? "current" : ""} ${state.lessonsDone[m.id + "/" + x.id] ? "done" : ""}"><a href="#/lesson/${m.id}/${x.id}">${esc(x.title)}</a></li>`).join("")}
-      <li class="${moduleProgress(m).quizPassed ? "done" : ""}"><a href="#/quiz/${m.id}">Module quiz</a></li>
+      <li class="${moduleProgress(m).quizPassed ? "done" : ""}"><a href="#/quiz/${m.id}">Course quiz</a></li>
     </ol>
   </aside>
   <article class="lesson">
-    <nav class="crumbs"><a href="#/learn">Dashboard</a> / <a href="#/module/${m.id}">Module ${m.number}</a> / <span>Lesson ${idx + 1}</span></nav>
-    <p class="eyebrow">Lesson ${idx + 1} of ${m.lessons.length} · ${l.minutes} min read</p>
+    <nav class="crumbs"><a href="#/course">Courses</a> / <a href="#/module/${m.id}">${esc(m.title)}</a> / <span>Lesson ${idx + 1}</span></nav>
+    <p class="eyebrow">Lesson ${idx + 1} of ${m.lessons.length} · about ${l.minutes} min</p>
     <h1>${esc(l.title)}</h1>
-    <div class="prose">${l.body}</div>
+    <div class="prose">${window.RC_MATH(l.body)}</div>
     <div class="lesson-foot">
       ${prev ? `<a class="btn btn-ghost" href="#/lesson/${m.id}/${prev.id}">← ${esc(prev.title)}</a>` : `<span></span>`}
       ${done
         ? `<a class="btn btn-primary" href="${nextHref}">${nextLabel} →</a>`
         : `<button class="btn btn-primary" data-action="complete-lesson" data-mod="${m.id}" data-lesson="${l.id}" data-next="${nextHref}">Mark complete and continue →</button>`}
     </div>
+    ${discussionHtml(m.id + "/" + l.id)}
   </article>
 </div>`;
   }
@@ -342,6 +496,7 @@
   function viewQuiz(modId) {
     const m = moduleById(modId);
     if (!m || !m.available) return viewNotFound();
+    if (isLocked(stepById(quizId(modId)))) return viewLocked(stepById(quizId(modId)));
     if (!quiz || quiz.modId !== modId) startQuiz(modId);
 
     if (quiz.i >= quiz.total) return viewQuizResult(m);
@@ -350,9 +505,9 @@
     const answered = quiz.picked !== null;
     return `
 <div class="container page narrow">
-  <nav class="crumbs"><a href="#/learn">Dashboard</a> / <a href="#/module/${m.id}">Module ${m.number}</a> / <span>Quiz</span></nav>
+  <nav class="crumbs"><a href="#/course">Courses</a> / <a href="#/module/${m.id}">${esc(m.title)}</a> / <span>Quiz</span></nav>
   <div class="quiz-head">
-    <p class="eyebrow">Module ${m.number} quiz</p>
+    <p class="eyebrow">${esc(m.title)} quiz</p>
     <span class="small muted">Question ${quiz.i + 1} of ${quiz.total}</span>
   </div>
   ${progressBar(Math.round((quiz.i / quiz.total) * 100), "Quiz progress")}
@@ -379,21 +534,27 @@
 </div>`;
   }
 
+  // What passing this course's quiz opened up.
+  function unlockedBy(m) {
+    const opened = D.modules.filter(x => x.requires.includes(m.id) && courseStatus(x) === "open");
+    return "Course complete." + (opened.length ? ` You've unlocked <strong>${opened.map(x => esc(x.title)).join(" and ")}</strong>.` : "");
+  }
+
   function viewQuizResult(m) {
     const pct = Math.round((quiz.correct / quiz.total) * 100);
     const passed = pct >= m.quiz.passPercent;
     const missed = quiz.answers.filter(a => !a.ok);
     return `
 <div class="container page narrow">
-  <nav class="crumbs"><a href="#/learn">Dashboard</a> / <a href="#/module/${m.id}">Module ${m.number}</a> / <span>Quiz results</span></nav>
+  <nav class="crumbs"><a href="#/course">Courses</a> / <a href="#/module/${m.id}">${esc(m.title)}</a> / <span>Quiz results</span></nav>
   <div class="card result ${passed ? "pass" : "fail"}">
     <div class="score-ring" style="--pct:${pct}"><span>${pct}%</span></div>
     <div>
       <h1>${passed ? (pct === 100 ? "Perfect flight! 🏆" : "You passed! 🚀") : "Almost there"}</h1>
-      <p>You got <strong>${quiz.correct} of ${quiz.total}</strong> right. ${passed ? "Module complete." : `You need ${m.quiz.passPercent}% to pass. Review the lessons and try again.`}</p>
+      <p>You got <strong>${quiz.correct} of ${quiz.total}</strong> right. ${passed ? unlockedBy(m) : `You need ${m.quiz.passPercent}% to pass. Review the lessons and try again.`}</p>
       <div class="hero-actions">
         <button class="btn ${passed ? "btn-ghost" : "btn-primary"}" data-action="retake" data-mod="${m.id}">Retake quiz</button>
-        <a class="btn ${passed ? "btn-primary" : "btn-ghost"}" href="#/learn">Back to dashboard</a>
+        <a class="btn ${passed ? "btn-primary" : "btn-ghost"}" href="#/course">Back to courses</a>
       </div>
     </div>
   </div>
@@ -438,6 +599,32 @@
   function voteBtn(key, base) {
     const on = state.votes[key];
     return `<button class="vote ${on ? "on" : ""}" data-action="vote" data-key="${esc(key)}" aria-pressed="${on ? "true" : "false"}" aria-label="Upvote">▲ <span>${voteCount(key, base)}</span></button>`;
+  }
+
+  function replyHtml(threadId, r, i) {
+    return `
+    <div class="card post">
+      ${voteBtn(threadId + "/" + i, r.votes || 0)}
+      <div>
+        <p class="muted small">${avatar(r.author, "sm")} ${esc(userByHandle(r.author).name)} · ${timeAgo(r.created)}</p>
+        <div class="post-body">${esc(r.body)}</div>
+      </div>
+    </div>`;
+  }
+
+  // The discussion at the end of a lesson. Its id ("moduleId/lessonId") works like a thread id.
+  function discussionHtml(id) {
+    const d = D.discussions[id] || { comments: [] }, list = d.comments.concat(state.replies[id] || []);
+    return `
+<section class="discussion" id="discussion">
+  <h2>Discussion <span class="muted">(${list.length})</span></h2>
+  ${d.prompt ? `<p class="discussion-prompt"><strong>Talk about it:</strong> ${esc(d.prompt)}</p>` : ""}
+  <form class="card composer" data-form="reply" data-thread="${esc(id)}">
+    <label>Add to the discussion<textarea name="body" required rows="3" placeholder="Ask a question or share your answer…"></textarea></label>
+    <div class="row-end"><button class="btn btn-primary">Post</button></div>
+  </form>
+  ${list.map((r, i) => replyHtml(id, r, i)).join("") || `<p class="muted">No comments yet. Start the discussion!</p>`}
+</section>`;
   }
 
   function viewForum(cat) {
@@ -496,7 +683,6 @@
     const t = allThreads().find(x => x.id === id);
     if (!t) return viewNotFound();
     const cat = D.forum.categories.find(c => c.id === t.category);
-    const baseCount = (D.forum.threads.find(x => x.id === id) || { replies: [] }).replies.length;
     return `
 <div class="container page narrow">
   <nav class="crumbs"><a href="#/forum">Forum</a> / <a href="#/forum/c/${t.category}">${esc(cat ? cat.name : t.category)}</a></nav>
@@ -509,14 +695,7 @@
     </div>
   </article>
   <h2 class="section-title left">${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}</h2>
-  ${t.replies.map((r, i) => `
-    <div class="card post">
-      ${voteBtn(t.id + "/" + i, i < baseCount ? (r.votes || 0) : 0)}
-      <div>
-        <p class="muted small">${avatar(r.author, "sm")} ${esc(userByHandle(r.author).name)} · ${timeAgo(r.created)}</p>
-        <div class="post-body">${esc(r.body)}</div>
-      </div>
-    </div>`).join("")}
+  ${t.replies.map((r, i) => replyHtml(t.id, r, i)).join("")}
   <form class="card composer" data-form="reply" data-thread="${t.id}">
     <label>Add a reply<textarea name="body" required rows="3" placeholder="Share what you know…"></textarea></label>
     <div class="row-end"><button class="btn btn-primary">Reply</button></div>
@@ -599,14 +778,73 @@
     }).join("");
   }
 
+  // The page itself is built by sim-ui.js once this container is in place.
   function viewSimulator() {
+    return `<h1 class="skip">Rocket simulator</h1><div id="sim"></div>`;
+  }
+
+  // ---------- Account (mockup) ----------
+  // There is no server: "logging in" only remembers a name and email in this
+  // browser. Passwords are never read or stored.
+
+  function viewLogin(signup) {
+    if (state.user) return `
+<div class="container page auth"><div class="card center">
+  <h1>You're logged in</h1>
+  <p class="muted">${esc(state.user.name)} · ${esc(state.user.email)}</p>
+  <a class="btn btn-primary block" href="#/learn">Go to dashboard</a>
+</div></div>`;
     return `
-<div class="container page narrow center">
-  <div class="sim-art" aria-hidden="true">🛰️</div>
-  <h1>Flight simulator</h1>
-  <p class="lead">Design a rocket, choose a motor, and see its predicted altitude, speed, and stability margin before you build. The simulator is in development and will arrive with Module 2.</p>
-  <a class="btn btn-primary" href="#/learn">Back to lessons</a>
+<div class="container page auth">
+  <div class="card">
+    <h1>${signup ? "Create your account" : "Log in"}</h1>
+    <p class="note">This is a demo. Any details work, so don't enter a real password.</p>
+    <form class="composer" data-form="login">
+      ${signup ? `<label>Name<input name="name" required maxlength="40" autocomplete="off"></label>` : ""}
+      <label>Email<input name="email" type="email" required maxlength="80" autocomplete="off" placeholder="you@example.com"></label>
+      <label>Password<input type="password" required autocomplete="off"></label>
+      <button class="btn btn-primary block">${signup ? "Create account" : "Log in"}</button>
+    </form>
+    <p class="small muted center">${signup ? `Already have an account? <a href="#/login">Log in</a>` : `New here? <a href="#/signup">Create an account</a>`}</p>
+  </div>
 </div>`;
+  }
+
+  function viewPlans() {
+    return `
+<div class="container page">
+  <div class="center">
+    <h1>Plans</h1>
+    <p class="lead">You're on the Free plan. Upgrade when you're ready for bigger rockets.</p>
+  </div>
+  <div class="plans">
+    ${D.plans.map(p => {
+      const current = p.id === D.currentPlan;
+      return `
+    <section class="card plan ${current ? "current" : ""}">
+      <div class="plan-head"><h2>${esc(p.name)}</h2>${current ? `<span class="pill pill-soon">Current plan</span>` : ""}</div>
+      <p class="plan-price"><strong>$${p.price}</strong> <span class="muted">${esc(p.per)}</span></p>
+      <p class="muted">${esc(p.blurb)}</p>
+      <ul>${p.features.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
+      ${current ? `<button class="btn btn-ghost block" disabled>Your plan</button>` : `<button class="btn btn-primary block" data-action="upgrade" data-plan="${esc(p.name)}">Choose ${esc(p.name)}</button>`}
+    </section>`;
+    }).join("")}
+  </div>
+  <p class="small muted center">Preview only. Paid plans aren't on sale yet, and prices may change.</p>
+</div>`;
+  }
+
+  function renderUserMenu() {
+    const u = state.user, plan = D.plans.find(p => p.id === D.currentPlan).name;
+    document.getElementById("user-menu").innerHTML = `
+      <summary aria-label="Account menu">${u ? avatar(D.me.handle) : `<span class="avatar guest" aria-hidden="true">G</span>`}<span class="user-name">${u ? esc(u.name) : "Guest"}</span><span class="plan-tag">${esc(plan)}</span></summary>
+      <div class="user-drop">
+        <p><strong>${u ? esc(u.name) : "Browsing as a guest"}</strong><br><span class="small muted">${u ? esc(u.email) : "Log in to show your name"}</span></p>
+        ${u ? "" : `<a href="#/login">Log in</a><a href="#/signup">Create an account</a>`}
+        <a href="#/plans">Plans</a>
+        ${u ? `<button data-action="logout">Log out</button>` : ""}
+      </div>`;
+    document.getElementById("user-menu").open = false;
   }
 
   function viewNotFound() {
@@ -627,17 +865,35 @@
 
     if (!a) html = viewLanding();
     else if (a === "learn") html = viewDashboard();
-    else if (a === "module") html = viewModule(b), nav = "learn";
-    else if (a === "lesson") html = viewLesson(b, c), nav = "learn";
-    else if (a === "quiz") html = viewQuiz(b), nav = "learn";
+    else if (a === "course") html = viewCourses();
+    else if (a === "module") html = viewModule(b), nav = "course";
+    else if (a === "lesson") html = viewLesson(b, c), nav = "course";
+    else if (a === "quiz") html = viewQuiz(b), nav = "course";
     else if (a === "forum" && b === "t") html = viewThread(c);
     else if (a === "forum" && b === "c") html = viewForum(c);
     else if (a === "forum") html = viewForum();
     else if (a === "friends") html = viewFriends();
     else if (a === "simulator") html = viewSimulator();
+    else if (a === "altitudes") html = "";
+    else if (a === "plans") html = viewPlans();
+    else if (a === "login" || a === "signup") html = viewLogin(a === "signup");
     else html = viewNotFound();
 
     app.innerHTML = html;
+    // Set before mounting: the simulator measures the space it has.
+    document.body.classList.toggle("on-sim", a === "simulator");
+    document.body.classList.toggle("on-flow", a === "course" || a === "altitudes");
+    if (a === "altitudes") window.RC_ALTITUDES.mount(app);
+    if (a === "course") mountFlow();
+    if (a !== "simulator" && document.fullscreenElement) document.exitFullscreen();
+    renderUserMenu();
+    if (a === "simulator") {
+      window.RC_SIM_UI.mount(app, {
+        store: state.sim,
+        persist: save,
+        notify: (icon, text) => toast(`<span class="toast-icon">${icon}</span><span>${esc(text)}</span>`)
+      });
+    }
     document.querySelectorAll(".site-nav a").forEach(el => el.classList.toggle("active", el.dataset.nav === nav));
     document.body.classList.toggle("on-landing", !a);
     document.getElementById("nav-xp").textContent = state.xp + " XP";
@@ -665,8 +921,19 @@
 
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-action]");
+    // Any click outside the open course map popover closes it.
+    const closed = e.target.closest(".node-pop") ? null : closeNode();
+    if (!e.target.closest("#user-menu")) document.getElementById("user-menu").open = false;
     if (!el) return;
     const act = el.dataset.action;
+
+    if (act === "node") {
+      if (el === closed) return;
+      el.insertAdjacentHTML("afterend", nodePopover(el));
+      el.setAttribute("aria-expanded", "true");
+      el.nextElementSibling.scrollIntoView({ block: "nearest" });
+      return;
+    }
 
     if (act === "complete-lesson") {
       const m = moduleById(el.dataset.mod);
@@ -706,9 +973,13 @@
 
     else if (act === "vote") {
       const k = el.dataset.key;
-      if (state.votes[k]) delete state.votes[k]; else state.votes[k] = 1;
+      const on = !state.votes[k], count = el.querySelector("span");
+      if (on) state.votes[k] = 1; else delete state.votes[k];
       save();
-      rerender(true);
+      // Update just this button, so a half-written reply isn't lost.
+      el.classList.toggle("on", on);
+      el.setAttribute("aria-pressed", on);
+      count.textContent = Number(count.textContent) + (on ? 1 : -1);
     }
 
     else if (act === "new-thread") {
@@ -751,9 +1022,27 @@
       el.outerHTML = `<span class="small muted">Request sent</span>`;
     }
 
+    else if (act === "upgrade") {
+      toast(`<span class="toast-icon">💳</span><span>${esc(el.dataset.plan)} isn't on sale yet. You're still on the Free plan.</span>`);
+    }
+
+    else if (act === "logout") {
+      state.user = null;
+      save();
+      toast(`<span class="toast-icon">👋</span><span>You're logged out. Your progress is still saved in this browser.</span>`);
+      location.hash = "#/";
+      route();
+    }
+
     else if (act === "menu") {
       document.querySelector(".site-nav").classList.toggle("open");
     }
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    const btn = closeNode();
+    if (btn) btn.focus();
   });
 
   document.addEventListener("input", e => {
@@ -771,17 +1060,26 @@
     const data = Object.fromEntries(new FormData(f));
     const now = new Date().toISOString();
 
-    if (f.dataset.form === "thread") {
+    if (f.dataset.form === "login") {
+      const email = data.email.trim();
+      state.user = { email, name: (data.name || "").trim() || email.split("@")[0] };
+      save();
+      toast(`<span class="toast-icon">👋</span><span>Welcome, ${esc(state.user.name)}!</span>`);
+      location.hash = "#/learn";
+    } else if (f.dataset.form === "thread") {
       const id = "u" + Date.now();
       state.posts.unshift({ id, category: data.category, author: D.me.handle, title: data.title.trim(), body: data.body.trim(), created: now, votes: 0 });
       save();
       award("first-post");
       location.hash = "#/forum/t/" + id;
     } else if (f.dataset.form === "reply") {
-      const id = f.dataset.thread;
-      (state.replies[id] = state.replies[id] || []).push({ author: D.me.handle, body: data.body.trim(), created: now, votes: 0 });
+      const id = f.dataset.thread, body = data.body.trim(), box = f.closest(".discussion");
+      if (!body) return;
+      (state.replies[id] = state.replies[id] || []).push({ author: D.me.handle, body, created: now, votes: 0 });
       save();
-      rerender(true);
+      if (!box) return rerender(true);
+      box.outerHTML = discussionHtml(id);
+      document.querySelector("#discussion .post:last-child").scrollIntoView({ block: "nearest" });
     }
   });
 
@@ -789,6 +1087,7 @@
     e.preventDefault();
     state = defaultState();
     quiz = null;
+    flowView = {};
     save();
     toast(`<span class="toast-icon">🔄</span><span>Demo progress reset.</span>`);
     route();
