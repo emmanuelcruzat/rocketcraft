@@ -1,6 +1,6 @@
 // RocketCraft simulator workspace: a full-window canvas for building the
-// rocket, a popup editor for each part, and Flight and Motors views.
-// The physics is in sim.js. app.js calls mount() when #/simulator opens.
+// rocket, a popup editor for each part, and Report and Motors views.
+// The physics is in sim.js, and the animated launch is in launch.js. app.js calls mount() when #/simulator opens.
 
 (function () {
   "use strict";
@@ -125,7 +125,7 @@
   let sel = null;                       // "p1" (a part), "p1.i0" (something in a tube), "motor", "booster", or "launch"
   let view = "design", cam = null;      // cam: { x, y, k }, in pixels and pixels per mm
   let past = [], future = [], snapshot = "";
-  let chartKeys = ["z", "vz"], speed = 5, replay = null;
+  let chartKeys = ["z", "vz"], speed = 5, replay = null, launch = null;
 
   function mount(el, options) {
     ({ store, persist, notify, flew } = options);
@@ -133,22 +133,23 @@
     store.saved = store.saved.map(SIM.upgrade);
     design = store.current = SIM.upgrade(store.current || clone(STARTERS[0]));
     sel = null; view = "design"; cam = null; past = []; future = []; snapshot = JSON.stringify(design);
-    stopReplay();
+    stopReplay(); endLaunch();
 
     root.innerHTML = `
       <div class="sim-bar">
         <select id="sim-open" aria-label="Open a design"></select>
         <input id="sim-name" maxlength="40" aria-label="Design name">
-        <button class="btn btn-primary btn-sm" data-do="save">Save</button>
+        <button class="btn btn-ghost btn-sm" data-do="save">Save</button>
         <button class="btn btn-ghost btn-sm" data-do="delete">Delete</button>
         <span class="sim-gap"></span>
         <div class="sim-views" role="group" aria-label="View">
-          <button data-view="design">Design</button><button data-view="flight">Flight</button><button data-view="motors">Motors</button>
+          <button data-view="design">Design</button><button data-view="flight">Report</button><button data-view="motors">Motors</button>
         </div>
         <span class="sim-gap"></span>
         <button class="tool" data-do="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
         <button class="tool" data-do="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
         <button class="btn btn-ghost btn-sm" data-do="full">Full screen</button>
+        <button class="btn btn-primary sim-launch" data-do="launch">🚀 Launch</button>
       </div>
       <div class="sim-work" id="sim-work">
         <div id="sim-canvas" class="sim-canvas"></div>
@@ -161,7 +162,8 @@
         <div class="sim-pop" id="sim-pop" role="dialog" aria-label="Edit part" hidden></div>
         <div class="sim-status" id="sim-status"></div>
       </div>
-      <div class="sim-page" id="sim-page" hidden></div>`;
+      <div class="sim-page" id="sim-page" hidden></div>
+      <div class="lv" id="sim-launch" hidden></div>`;
 
     root.addEventListener("click", onClick);
     root.addEventListener("input", onInput);
@@ -679,6 +681,7 @@
       if (document.fullscreenElement) document.exitFullscreen();
       else document.documentElement.requestFullscreen().catch(() => notify("ℹ️", "This browser didn't allow full screen."));
     },
+    launch: startLaunch,
     csv: downloadCsv,
     play() { if (replay.timer) stopReplay(); else startReplay(); }
   };
@@ -701,17 +704,42 @@
 
   function setView(v) {
     view = v;
-    stopReplay();
+    stopReplay(); endLaunch();
+    $(".sim-bar").hidden = v === "launch";
+    $("#sim-launch").hidden = v !== "launch";
     root.querySelectorAll(".sim-views button").forEach(b => { b.classList.toggle("active", b.dataset.view === v); b.setAttribute("aria-pressed", b.dataset.view === v); });
     $("#sim-work").hidden = v !== "design";
-    $("#sim-page").hidden = v === "design";
+    $("#sim-page").hidden = v === "design" || v === "launch";
     $("#sim-page").scrollTop = 0;
+    if (v === "launch") return;
     if (v === "design") { renderCanvas(); syncPopup(); } else renderPage();
+  }
+
+  // ---------- Launch ----------
+
+  function startLaunch() {
+    const list = checks(), bad = list.find(c => c.level === "bad");
+    // With no predicted flight there's nothing to show, except a motor too weak to lift off.
+    if (result.problem && result.problem !== "thrust") return notify("🛑", `Can't launch yet. ${bad.title}. ${bad.text}`);
+    closePopup();
+    setView("launch");
+    const build = d => JSON.stringify([d.parts, d.motor, d.booster]);
+    launch = window.RC_LAUNCH.start($("#sim-launch"), {
+      design, result,
+      notes: list.filter(c => c.level !== "ok").map(c => c.title.toLowerCase()),
+      onLanded: () => flew({ flight: result.flight, upper: result.upper, wind: design.launch.wind, green: list.every(c => c.level === "ok"), own: !STARTERS.some(s => build(s) === build(design)) }),
+      onExit: v => { setView(v); $(v === "design" ? ".sim-launch" : `.sim-views [data-view="${v}"]`).focus({ preventScroll: true }); }
+    });
+  }
+  function endLaunch() {
+    if (launch) launch.stop();
+    launch = null;
   }
 
   const active = () => root && root.isConnected;
   document.addEventListener("keydown", e => {
     if (!active()) return;
+    if (launch) { if (launch.key(e)) e.preventDefault(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range";
     if (e.key === "Escape" && sel) { ACTIONS.close(); return; }
     if (typing) return;
@@ -728,6 +756,7 @@
   let lastSize = "";
   window.addEventListener("resize", () => {
     if (!active()) return;
+    if (launch) return launch.resize();
     const size = view === "design" ? $("#sim-canvas").clientWidth + "x" + $("#sim-canvas").clientHeight : String(window.innerWidth);
     if (size === lastSize) return;
     lastSize = size; cam = null;
@@ -823,8 +852,6 @@
     el.innerHTML = `<div class="sim-inner">${view === "motors" ? motorsHtml() : flightHtml()}</div>`;
     if (view === "flight" && !result.problem) {
       setupFlight();
-      const build = d => JSON.stringify([d.parts, d.motor, d.booster]);
-      flew({ flight: result.flight, upper: result.upper, wind: design.launch.wind, green: checks().every(c => c.level === "ok"), own: !STARTERS.some(s => build(s) === build(design)) });
     }
     el.scrollTop = y;
   }
