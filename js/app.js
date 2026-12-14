@@ -322,77 +322,6 @@
 
   // ---------- Views ----------
 
-  function viewLanding() {
-    const m = D.modules[0];
-    return `
-<section class="hero">
-  <div class="container hero-inner">
-    <div class="hero-copy">
-      <p class="eyebrow">Learn rocketry, from first kit to Level 1</p>
-      <h1>Learn rocketry one lesson at a time.</h1>
-      <p class="lead">RocketCraft puts short lessons, quizzes, a flight simulator, and a community of rocketeers in one place. It's built for hobbyists who want to level up and for university teams training new members.</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary btn-lg" href="#/learn">Start learning, it's free</a>
-        <a class="btn btn-ghost btn-lg" href="#/forum">Browse the forum</a>
-      </div>
-      <p class="fine">Preview build: the first two courses are open now. No account needed.</p>
-    </div>
-    <div class="hero-art" aria-hidden="true">
-      <svg viewBox="0 0 200 260" class="hero-rocket">
-        <defs>
-          <linearGradient id="flame" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#ffd166"/><stop offset="1" stop-color="#ff6b35" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
-        <path class="flame" d="M86 196 Q100 260 114 196 Z" fill="url(#flame)"/>
-        <path d="M100 18 C120 44 124 70 124 96 L124 190 L76 190 L76 96 C76 70 80 44 100 18 Z" fill="#e8edf7"/>
-        <path d="M100 18 C120 44 124 70 124 96 L76 96 C76 70 80 44 100 18 Z" fill="#ff6b35"/>
-        <circle cx="100" cy="124" r="11" fill="#1b2a4a" stroke="#9fb3d9" stroke-width="3"/>
-        <path d="M76 150 L52 196 L76 190 Z" fill="#ff6b35"/>
-        <path d="M124 150 L148 196 L124 190 Z" fill="#ff6b35"/>
-        <rect x="94" y="150" width="12" height="44" fill="#c9d3e6"/>
-      </svg>
-    </div>
-  </div>
-</section>
-
-<section class="container section">
-  <h2 class="section-title">Everything a new rocketeer needs, in one place</h2>
-  <div class="grid grid-4">
-    <div class="feature"><div class="feature-icon">📘</div><h3>Guided lessons</h3><p>Focused lessons with real equations and worked examples, from Newton's laws to high-power certification.</p></div>
-    <div class="feature"><div class="feature-icon">🎯</div><h3>Quizzes and achievements</h3><p>Check what you've learned, earn XP, and track your progress through each course.</p></div>
-    <div class="feature"><div class="feature-icon">🛰️</div><h3>Flight simulator</h3><p>Design a rocket and predict its altitude and stability before you build.</p></div>
-    <div class="feature"><div class="feature-icon">💬</div><h3>Community forum</h3><p>Ask build questions, share launch reports, and connect with clubs near you.</p></div>
-  </div>
-</section>
-
-<section class="band">
-  <div class="container section split">
-    <div>
-      <p class="eyebrow">Available now</p>
-      <h2>${esc(m.title)}</h2>
-      <p>${esc(m.blurb)}</p>
-      <ol class="lesson-mini">
-        ${m.lessons.map(l => `<li><strong>${esc(l.title)}</strong> <span class="muted">· ${l.minutes} min</span></li>`).join("")}
-        <li><strong>Course quiz</strong> <span class="muted">· ${m.quiz.questions.length} questions</span></li>
-      </ol>
-      <a class="btn btn-primary" href="#/module/${m.id}">Open the course</a>
-    </div>
-    <div class="card audience">
-      <h3>Built for</h3>
-      <div class="audience-row"><span class="feature-icon">🧑‍🔧</span><div><strong>Hobbyists</strong><p>Learn the theory behind the kits and get ready for your first certification flight.</p></div></div>
-      <div class="audience-row"><span class="feature-icon">🎓</span><div><strong>University rocketry teams</strong><p>Onboard new members with a shared curriculum, so experienced members can spend their time on the competition build.</p></div></div>
-    </div>
-  </div>
-</section>
-
-<section class="container section cta">
-  <h2>Ready for liftoff?</h2>
-  <p class="lead">Start with ${esc(m.title)}. It takes about ${courseMinutes(m)} minutes.</p>
-  <a class="btn btn-primary btn-lg" href="#/learn">Go to my dashboard</a>
-</section>`;
-  }
-
   function viewDashboard() {
     const earned = D.achievements.filter(a => state.achievements[a.id]);
     const step = nextStep(), next = step && { href: step.href, label: step.title, mod: moduleById(step.module) };
@@ -771,7 +700,7 @@
     const step = stepById(m.id + "/" + l.id);
     if (isLocked(step)) return viewLocked(step);
     const prev = m.lessons[idx - 1];
-    const done = state.lessonsDone[m.id + "/" + l.id];
+    const done = state.lessonsDone[m.id + "/" + l.id], uses = window.RC_USES[m.id + "/" + l.id] || [];
 
     return `
 <div class="container page">
@@ -783,6 +712,10 @@
     <p class="eyebrow">Lesson ${idx + 1} of ${m.lessons.length} · about ${l.minutes} min</p>
     <h1>${esc(l.title)}</h1>
     <div class="prose">${window.RC_MATH(l.body)}</div>
+    ${uses.length ? `<section class="uses" aria-labelledby="uses-title">
+      <h2 id="uses-title">In the real world</h2>
+      <ul>${uses.map(([icon, title, text]) => `<li class="card"><span class="use-icon" aria-hidden="true">${icon}</span><h3>${esc(title)}</h3><p>${esc(text)}</p></li>`).join("")}</ul>
+    </section>` : ""}
     <div class="lesson-foot">
       ${prev ? `<a class="btn btn-ghost" href="#/lesson/${m.id}/${prev.id}">← ${esc(prev.title)}</a>` : `<span></span>`}
       ${done
@@ -1206,7 +1139,7 @@
     const [a, b, c] = parts;
     let html, nav = a || "home";
 
-    if (!a) html = viewLanding();
+    if (!a) html = window.RC_HOME.view({ started: Object.keys(state.lessonsDone).length > 0 });
     else if (a === "learn") html = viewDashboard();
     else if (a === "course") html = viewCourses();
     else if (a === "module") html = viewModule(b), nav = "course";
@@ -1232,6 +1165,7 @@
     document.body.classList.toggle("on-sim", a === "simulator");
     document.body.classList.toggle("on-flow", ["course", "altitudes", "clubs"].includes(a));
     if (a === "altitudes") window.RC_ALTITUDES.mount(app, { sawStation: () => award("sightseer") });
+    if (!a) window.RC_HOME.mount(app);
     if (a === "course") mountFlow();
     if (a === "clubs") mountClubs();
     if (a !== "simulator" && document.fullscreenElement) document.exitFullscreen();
@@ -1251,10 +1185,6 @@
     document.body.classList.toggle("on-landing", !a);
     renderChips();
     document.querySelector(".site-nav").classList.remove("open");
-
-    const h1 = app.querySelector("h1");
-    const title = h1 ? h1.textContent.trim() : "";
-    document.title = a && title ? `${title} · RocketCraft` : "RocketCraft · Learn rocketry";
   }
 
   function rerender(keepScroll) {

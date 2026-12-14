@@ -2,7 +2,7 @@
 // sim.js has already worked out the whole flight. This file only draws it, so everything on
 // screen depends on the current time alone, and rewinding is as easy as playing forward.
 //
-// start(el, { design, result, notes, onLanded, onExit }) fills "el" and returns { stop, resize, key }.
+// start(el, { design, result, notes, muted, onMute, onLanded, onExit }) fills "el" and returns { stop, resize, key }.
 
 (function () {
   "use strict";
@@ -46,7 +46,7 @@
     return out;
   }
 
-  function start(el, { design, result, notes, onLanded, onExit }) {
+  function start(el, { design, result, notes, muted, onMute, onLanded, onExit }) {
     const SIM = window.RC_SIM, fl = result.flight, pts = fl.points, stack = result.a, top = result.upper || stack;
     const failed = !!fl.failed, wind = design.launch.wind, tilt = design.launch.angle * DEG;
     const end = pts[pts.length - 1].t, last = Math.ceil((end + AFTER) * 100) / 100; // a whole step of the timeline
@@ -79,6 +79,13 @@
     const steps = [{ name: "Liftoff", t: 0 }].concat(fl.events.filter(e => e.name !== "Leaves the rod").map(e => ({ name: e.name, t: e.t })));
     if (failed) steps.push({ name: "Motor burns out on the pad", t: end });
 
+    // Sounds that play once, when the flight passes them going forward.
+    const sound = window.RC_SOUND.open(muted), cues = [3, 2, 1].map(n => ({ t: 0.001 - n, play: ["beep"] })).concat({ t: 0.001, play: ["ignite"] });
+    fl.events.forEach(e => {
+      const play = / opens$/.test(e.name) ? ["pop", "cloth"] : e.name === "Booster burns out and drops off" ? ["pop"] : e.name === "Upper stage lights" ? ["ignite"] : e.name === "Landing" && !failed ? [fl.ballistic ? "crash" : "thud"] : null;
+      if (play) cues.push({ t: e.t, play });
+    });
+
     let time = -COUNTDOWN, rate = 1, zoom = 1, cam = "rocket", raf = 0, before = 0, W = 0, H = 0, foot = 0, told = false, shownStep = -2, cardOpen = false;
 
     // Events on the arc, with short names. Events at the same moment share a dot.
@@ -101,9 +108,9 @@
       <canvas role="img" aria-label="Animated launch"></canvas>
       <div class="lv-top">
         <button class="btn btn-sm lv-btn" data-lv="exit">← Back to design</button>
-        <div class="lv-cams" role="group" aria-label="Camera">
+        <div class="lv-tools"><div class="lv-cams" role="group" aria-label="Camera">
           ${camButton("rocket", "Follow the rocket", "M12 2c3 3 4 6 4 9v6H8v-6c0-3 1-6 4-9ZM8 12l-4 5v3l4-3M16 12l4 5v3l-4-3M12 20v2")}${drop ? camButton("booster", "Follow the booster", "M8 3h8v13H8ZM8 9l-4 6v4l4-3M16 9l4 6v4l-4-3M10 19v2M14 19v2") : ""}${camButton("all", "Show the whole flight", "M2 21h20M4 21C5 1 17 1 19 17M15.500 14.500l3.500 3 2.500-4")}
-        </div>
+        </div><div class="lv-cams"><button data-lv="sound"></button></div></div>
       </div>
       <p class="lv-call" aria-live="polite"></p>
       <div class="lv-card" hidden></div>
@@ -447,6 +454,18 @@
       });
     }
 
+    // The motor and the wind, as loud as they should be right now. The wide view hears them from the pad.
+    function hear() {
+      const r = rate ? rocketAt(time) : null, flying = r && time > 0 && time < end;
+      sound.set(r ? r.thrust : 0, flying ? r.speed : 0, cam === "all" && r ? 1 / (1 + r.z / 250) : 1);
+    }
+    function setMuted(on) {
+      muted = !!on; sound.mute(muted);
+      const b = $('[data-lv="sound"]');
+      b.title = `Turn sound ${muted ? "on" : "off"} (M)`; b.setAttribute("aria-label", `Turn sound ${muted ? "on" : "off"}`);
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Z${muted ? "M17 9.500l5 5M22 9.500l-5 5" : "M16.500 9a4.500 4.500 0 0 1 0 6M19.300 6.300a8.500 8.500 0 0 1 0 11.400"}"/></svg>`;
+    }
+
     function setRate(v) {
       if (v > 0 && time >= last) time = -COUNTDOWN;
       if (v < 0 && time <= -COUNTDOWN) v = 0;
@@ -457,11 +476,15 @@
       $(".lv-rate").textContent = !rate ? "Paused" : rate < 0 ? "Backward" : rate === 0.25 ? "¼×" : rate + "×";
       before = 0; cancelAnimationFrame(raf);
       if (rate) raf = requestAnimationFrame(tick);
+      hear();
     }
     function tick(now) {
-      if (!canvas.isConnected) return;
+      if (!canvas.isConnected) return sound.stop();
+      const was = time;
       if (before) time = clamp(time + Math.min(0.1, (now - before) / 1000) * rate, -COUNTDOWN, last);
       before = now;
+      if (rate > 0) cues.forEach(c => { if (c.t > was && c.t <= time) c.play.forEach(sound.play); });
+      hear();
       if ((rate > 0 && time >= last) || (rate < 0 && time <= -COUNTDOWN)) setRate(0);
       show();
       if (rate) raf = requestAnimationFrame(tick);
@@ -476,6 +499,7 @@
     }
 
     const DO = {
+      sound() { setMuted(!muted); onMute(muted); },
       exit: () => onExit("design"), report: () => onExit("flight"),
       restart: () => jump(-COUNTDOWN, 0), again: () => jump(-COUNTDOWN, 1),
       back: () => toggle(-1, 0), fwd: () => toggle(FAST, 1), faster: () => toggle(FASTER, 1), slow: () => toggle(0.25, 1), play: () => setRate(rate ? 0 : 1)
@@ -498,17 +522,18 @@
       canvas.width = Math.round(W * d); canvas.height = Math.round(H * d);
       show();
     }
-    resize(); setCam("rocket"); setRate(1);
+    resize(); setCam("rocket"); setMuted(muted); setRate(1);
     $(".lv-play").focus({ preventScroll: true });
 
     return {
       resize,
-      stop() { cancelAnimationFrame(raf); rate = 0; el.onclick = null; el.innerHTML = ""; },
+      stop() { sound.stop(); cancelAnimationFrame(raf); rate = 0; el.onclick = null; el.innerHTML = ""; },
       // Returns true if the key was used.
       key(e) {
         if (e.ctrlKey || e.metaKey || e.altKey) return false;
         if (e.key === "Escape") DO.exit();
         else if (e.key === " " && !(e.target.closest("button") && !e.target.closest(".lv-play"))) DO.play();
+        else if (e.key === "m" || e.key === "M") DO.sound();
         else if (e.key === ",") DO.back();
         else if (e.key === ".") (rate === FAST ? DO.faster : DO.fwd)();
         else return false;

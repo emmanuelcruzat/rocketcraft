@@ -1,5 +1,5 @@
 // RocketCraft simulator workspace: a full-window canvas for building the
-// rocket, a popup editor for each part, and Report and Motors views.
+// rocket, a popup editor for each part, a motor panel, and a Report view.
 // The physics is in sim.js, and the animated launch is in launch.js. app.js calls mount() when #/simulator opens.
 
 (function () {
@@ -141,8 +141,11 @@
 
     root.innerHTML = `
       <div class="sim-bar">
-        <div class="sim-views" role="group" aria-label="View">
-          <button data-view="design">Design</button><button data-view="motors">Motors</button><button data-view="flight">Report</button>
+        <div class="sim-left">
+          <div class="sim-views" role="group" aria-label="View">
+          <button data-view="design">Design</button><button data-view="flight">Report</button>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-do="motors" aria-expanded="false" aria-controls="sim-motors">Motors</button>
         </div>
         <div class="sim-file">
           <select id="sim-open" aria-label="Open a design"></select>
@@ -165,6 +168,7 @@
           <button class="tool" data-do="zoom-out" aria-label="Zoom out">−</button>
           <button class="tool" data-do="fit">Fit</button>
         </div>
+        <aside class="sim-motors" id="sim-motors" aria-label="Motors" hidden></aside>
         <div class="sim-pop" id="sim-pop" role="dialog" aria-label="Edit part" hidden></div>
         <div class="sim-status" id="sim-status"></div>
       </div>
@@ -218,6 +222,7 @@
     if (view === "design") { renderCanvas(); syncPopup(); }
     else renderPage();
     renderStatus();
+    if (!$("#sim-motors").hidden) refreshMotors();
   }
 
   // Adds the current state to the undo history.
@@ -402,7 +407,7 @@
 
   function fit() {
     const el = $("#sim-canvas"), W = el.clientWidth, H = el.clientHeight, wide = W > 860;
-    const left = wide ? 270 : 24, right = wide ? 80 : 24;
+    const left = wide ? 270 : 24, right = (wide ? 80 : 24) + motorRoom();
     const { up, down, end: L } = extent();
     // Sit in the upper part of the canvas, leaving room for the popup below.
     const k = Math.min((W - left - right) / L, (H * 0.5 - 70) / (up + down));
@@ -544,6 +549,7 @@
   function select(key) {
     if (!resolve(key)) return;
     sel = key;
+    if (window.innerWidth <= 900 && !$("#sim-motors").hidden) showMotors(false);
     if (view !== "design") setView("design");
     renderTree(); renderCanvas();
     const pop = $("#sim-pop");
@@ -569,7 +575,7 @@
     if (r.part) mid = at[r.p].x + (r.i === null ? at[r.p].length / 2 : r.type === "fins" ? at[r.p].length - r.obj.position - r.obj.root / 2 : r.obj.position);
     else if (r.type === "motor" || r.type === "booster") { const b = r.type === "motor" && result.upper || result.a; mid = b.length * 1000 - b.motor.length / 2; }
     const bottom = cam.y + extent().down * cam.k + 40, lowest = H - pop.offsetHeight - 76;
-    const x = cam.x + mid * cam.k, room = W - pop.offsetWidth - 16;
+    const x = cam.x + mid * cam.k, room = Math.max(16, W - motorRoom() - pop.offsetWidth - 16);
     pop.style.left = (bottom <= lowest ? clamp(x - pop.offsetWidth / 2, 16, room) : x > W / 2 ? 16 : room) + "px";
     pop.style.top = Math.max(16, Math.min(bottom, lowest)) + "px";
   }
@@ -619,7 +625,7 @@
         ${[["Class", m.cls], ["Total impulse", fmt(model.total, 1) + " N·s"], ["Average thrust", fmt(model.average, 1) + " N"], ["Burn time", fmt(model.burn, 2) + " s"], ["Size", `${m.diameter} × ${fmt(m.length)} mm`], ["Loaded mass", fmt(m.mass, 1) + " g"]]
           .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}
       </dl>
-      <div class="field">${booster ? "" : `<button class="btn btn-ghost btn-sm" data-view="motors">Compare all motors</button>`}<p class="small muted">Thrust data from ThrustCurve.org.</p></div>`;
+      <div class="field">${booster ? "" : `<button class="btn btn-ghost btn-sm" data-do="motors-open">Compare all motors</button>`}<p class="small muted">Thrust data from ThrustCurve.org.</p></div>`;
   }
 
   // Shows new values after a canvas drag, without disturbing the box being typed in.
@@ -699,6 +705,8 @@
       else document.documentElement.requestFullscreen().catch(() => notify("ℹ️", "This browser didn't allow full screen."));
     },
     launch: startLaunch,
+    motors() { showMotors(view !== "design" || $("#sim-motors").hidden); },
+    "motors-open"() { showMotors(true); },
     csv: downloadCsv,
     play() { if (replay.timer) stopReplay(); else startReplay(); }
   };
@@ -715,7 +723,8 @@
     else if (ds.delay) { design.motor.delay = Number(ds.delay); update(); commit(); }
     else if (ds.motor) {
       design.motor = { id: ds.motor, delay: Number(ds.motorDelay) };
-      update(); commit();
+      update(); commit(); renderMotors();
+      if (sel) renderPopup();
       notify("🚀", `Now flying the ${motorById(ds.motor).name}-${ds.motorDelay}.`);
     }
   }
@@ -745,6 +754,7 @@
     const build = d => JSON.stringify([d.parts, d.motor, d.booster], (k, v) => k === "color" ? undefined : v);
     launch = window.RC_LAUNCH.start($("#sim-launch"), {
       design, result,
+      muted: store.muted, onMute: on => { store.muted = on; persist(); },
       notes: list.filter(c => c.level !== "ok").map(c => c.title.toLowerCase()),
       onLanded: () => flew({ flight: result.flight, upper: result.upper, wind: design.launch.wind, green: list.every(c => c.level === "ok"), own: !STARTERS.some(s => build(s) === build(design)) }),
       onExit: v => { setView(v); $(v === "design" ? ".sim-launch" : `.sim-views [data-view="${v}"]`).focus({ preventScroll: true }); }
@@ -761,6 +771,7 @@
     if (launch) { if (launch.key(e)) e.preventDefault(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range";
     if (e.key === "Escape" && sel) { ACTIONS.close(); return; }
+    if (e.key === "Escape" && view === "design" && !$("#sim-motors").hidden) { showMotors(false); return; }
     if (typing) return;
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y")) {
@@ -868,30 +879,56 @@
   function renderPage() {
     stopReplay();
     const el = $("#sim-page"), y = el.scrollTop;
-    el.innerHTML = `<div class="sim-inner">${view === "motors" ? motorsHtml() : flightHtml()}</div>`;
+    el.innerHTML = `<div class="sim-inner">${flightHtml()}</div>`;
     if (view === "flight" && !result.problem) {
       setupFlight();
     }
     el.scrollTop = y;
   }
 
-  function motorsHtml() {
-    const rows = SIM.compareMotors(design);
+  // ---------- Motor panel ----------
+
+  function showMotors(on) {
+    if (on && view !== "design") setView("design");
+    if (on && window.innerWidth <= 900 && sel) closePopup(); // no room for both
+    const panel = $("#sim-motors");
+    panel.hidden = !on;
+    $('[data-do="motors"]').setAttribute("aria-expanded", on);
+    $("#sim-work").classList.toggle("with-motors", on);
+    if (on) { renderMotors(); panel.scrollTop = 0; panel.querySelector("button").focus({ preventScroll: true }); }
+    else $('[data-do="motors"]').focus({ preventScroll: true });
+    cam = null; renderCanvas();
+    if (sel) placePopup();
+  }
+  const motorRoom = () => $("#sim-motors").hidden || window.innerWidth <= 900 ? 0 : $("#sim-motors").offsetWidth + 16;
+
+  // Flying every motor takes a moment, so while a part is being dragged this waits for a pause.
+  let motorTimer = 0;
+  function refreshMotors() {
+    clearTimeout(motorTimer);
+    motorTimer = setTimeout(() => { if (active() && !$("#sim-motors").hidden) renderMotors(); }, 250);
+  }
+
+  function renderMotors() {
+    clearTimeout(motorTimer);
+    const rows = SIM.compareMotors(design), panel = $("#sim-motors");
     const good = rows.filter(r => !r.problem).sort((p, q) => p.flight.apogee - q.flight.apogee), bad = rows.filter(r => r.problem);
     const why = { fit: "doesn't fit", unstable: "unstable", thrust: "too weak" };
-    return `<h1>Compare motors</h1>
-      <p class="muted">“${esc(design.name)}” on every motor that works${design.booster ? ` in the upper stage, with the ${esc(result.a.motor.name)} booster` : ""}, each with its best delay.</p>
-      ${good.length ? `<div class="card table-wrap"><table class="table">
-        <thead><tr><th>Motor</th><th>Apogee</th><th>Top speed</th><th>Rod speed</th><th>Thrust-to-weight</th><th>Stability</th><th>Opens at</th><th></th></tr></thead>
-        <tbody>${good.map(r => {
-          const f = r.flight, now = r.motor.id === design.motor.id && r.delay === design.motor.delay, open = f.openings[0];
-          const flag = (bad, text) => bad ? `<span class="flag" title="Outside the recommended range">! ${text}</span>` : text;
-          return `<tr class="${now ? "current" : ""}"><td><strong>${r.motor.maker} ${r.motor.name}-${r.delay}</strong></td><td>${fmt(f.apogee)} m</td><td>${flag(f.maxMach > 0.8, fmt(f.maxSpeed) + " m/s")}</td>
-            <td>${flag(f.rodSpeed < 13.4, fmt(f.rodSpeed) + " m/s")}</td><td>${flag(f.thrustToWeight < 5, fmt(f.thrustToWeight, 1) + ":1")}</td><td>${(b => flag(b.margin < 1 || b.margin > 3, fmt(b.margin, 2) + " cal"))(r.upper || r.a)}</td>
-            <td>${open ? flag(open.speed > (open.deploy === "altitude" ? 35 : 15), fmt(open.speed) + " m/s") : flag(true, "never")}</td>
-            <td>${now ? `<span class="pill">In use</span>` : `<button class="btn btn-ghost btn-sm" data-motor="${r.motor.id}" data-motor-delay="${r.delay}">Use</button>`}</td></tr>`;
-        }).join("")}</tbody></table></div>` : `<div class="card empty">No motor works with this design yet. Check the stability and the size of the tail tube.</div>`}
+    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.motor;
+    panel.innerHTML = `
+      <div class="motors-head"><h2>Motors</h2><button class="tool" data-do="motors" aria-label="Close motors">✕</button></div>
+      <p class="small muted">Every motor that works${design.booster ? ` in the upper stage, with the ${esc(result.a.motor.name)} booster` : " in this rocket"}, each with its best delay.</p>
+      ${good.length ? `<ul class="motor-list">${good.map(r => {
+        const f = r.flight, b = r.upper || r.a, open = f.openings[0], now = r.motor.id === design.motor.id, name = `${r.motor.name}-${now ? design.motor.delay : r.delay}`;
+        const flags = [f.rodSpeed < 13.4 && "Slow off the rod", f.thrustToWeight < 5 && "Low thrust", b.margin < 1 && "Barely stable", b.margin > 3 && "Overstable", !open && "Parachute never opens", open && open.speed > (open.deploy === "altitude" ? 35 : 15) && "Parachute opens fast", f.maxMach > 0.8 && "Near the speed of sound"].filter(Boolean);
+        const fl = now && !result.problem ? result.flight : f;
+        return `<li class="${now ? "current" : ""}"><div><strong>${r.motor.maker} ${name}</strong>
+          <span class="small">${fmt(fl.apogee)} m high · ${fmt(fl.maxSpeed)} m/s · ${fmt(b.margin, 2)} cal</span>
+          ${flags.length ? `<span class="motor-flags">${flags.map(t => `<span class="flag">${t}</span>`).join("")}</span>` : ""}</div>
+          ${now && r.delay === design.motor.delay ? `<span class="pill">In use</span>` : `<button class="btn btn-ghost btn-sm" data-motor="${r.motor.id}" data-motor-delay="${r.delay}">${now ? `Use ${r.delay} s delay` : "Use"}</button>`}</li>`;
+      }).join("")}</ul>` : `<p>No motor works with this design yet. Check the stability and the size of the tail tube.</p>`}
       ${bad.length ? `<p class="small muted">Left out: ${bad.map(r => `${r.motor.name} (${why[r.problem]})`).join(", ")}.</p>` : ""}`;
+    if (focused) panel.querySelector("button").focus({ preventScroll: true });
   }
 
   const METRICS = {

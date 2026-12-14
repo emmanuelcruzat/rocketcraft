@@ -18,8 +18,11 @@ Open `index.html` in a browser. That's all you need.
 | `js/cheats.js` | Formulas on each course's cheat sheet |
 | `js/clubs.js` | Rocketry clubs and where they fly |
 | `vendor/leaflet/` | [Leaflet](https://leafletjs.com) 1.9.4, which draws the club map. Map images come from the US Geological Survey, so they need internet |
+| `js/sound.js` | Launch sounds, made in the browser from the simulated thrust and speed |
 | `js/launch.js` | The animated launch, with rewind and fast forward. It plays back the flight from `sim.js` |
 | `js/pages.js` | Text of the company and legal pages |
+| `js/home.js` | Homepage, with a flight chart drawn from the real simulator |
+| `js/uses.js` | Real-world examples shown at the end of each lesson |
 | `js/data.js` | Courses and what unlocks them, plans, achievements, and sample forum and friends data |
 | `js/lessons.js` | Lesson text, figures, and quizzes |
 | `js/math.js` | Turns LaTeX-style equations into MathML |
