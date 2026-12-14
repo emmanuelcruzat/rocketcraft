@@ -70,15 +70,24 @@
       for (let j = 0; j < n; j++) { const u = j / n; puffs.push({ t: mix(o.t, p.t, u), x: mix(o.x, p.x, u), z: mix(o.z, p.z, u), n: puffs.length }); }
     });
 
-    const steps = [{ name: "Liftoff", t: 0 }].concat(fl.events.map(e => ({ name: e.name, t: e.t })));
+    const steps = [{ name: "Liftoff", t: 0 }].concat(fl.events.filter(e => e.name !== "Leaves the rod").map(e => ({ name: e.name, t: e.t })));
     if (failed) steps.push({ name: "Motor burns out on the pad", t: end });
 
     let time = -COUNTDOWN, rate = 1, zoom = 1, cam = "rocket", raf = 0, before = 0, W = 0, H = 0, foot = 0, told = false, shownStep = -2, cardOpen = false;
+
+    // Events on the arc, with short names. Events at the same moment share a dot.
+    const SHORT = { "Booster burns out and drops off": "Booster drops", "Upper stage lights": "Upper stage lights", "Upper stage burnout": "Upper burnout", "Motor burnout": "Burnout", "Motor burns out on the pad": "Burnout" };
+    const marks = [];
+    steps.forEach(s => {
+      const name = SHORT[s.name] || s.name.replace(/ opens$/, ""), m = marks[marks.length - 1];
+      if (m && s.t - m.t < 0.05) m.name = m.name === "Booster drops" ? "Staging" : m.name + " and " + name.toLowerCase(); else marks.push({ name, t: s.t });
+    });
 
     // Gauges run three quarters of the way around, and are full at this flight's highest value.
     const full = { v: fl.maxSpeed, z: fl.apogee, g: fl.maxAccel / 9.80665 };
     const arc = 'd="M21.7 78.3A40 40 0 1 1 78.3 78.3" pathLength="100"';
     const dial = (id, label, unit) => `<div class="lv-dial"><svg viewBox="0 0 100 100" aria-hidden="true"><path class="track" ${arc}/><path class="fill" data-arc="${id}" ${arc}/></svg><small>${label}</small><strong data-r="${id}"></strong><span>${unit}</span></div>`;
+    const camButton = (id, label, d) => `<button data-cam="${id}" title="${label}" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>`;
     // T+01:48.4
     const clock = t => { const n = Math.round(Math.abs(t) * 10), s = n % 600; return (t < 0 ? "T−" : "T+") + String(Math.floor(n / 600)).padStart(2, "0") + ":" + String(Math.floor(s / 10)).padStart(2, "0") + "." + s % 10; };
 
@@ -87,16 +96,20 @@
       <div class="lv-top">
         <button class="btn btn-sm lv-btn" data-lv="exit">← Back to design</button>
         <div class="lv-cams" role="group" aria-label="Camera">
-          <button data-cam="rocket">Rocket</button>${drop ? `<button data-cam="booster">Booster</button>` : ""}<button data-cam="all">Whole flight</button>
+          ${camButton("rocket", "Follow the rocket", "M12 2c3 3 4 6 4 9v6H8v-6c0-3 1-6 4-9ZM8 12l-4 5v3l4-3M16 12l4 5v3l-4-3M12 20v2")}${drop ? camButton("booster", "Follow the booster", "M8 3h8v13H8ZM8 9l-4 6v4l4-3M16 9l4 6v4l-4-3M10 19v2M14 19v2") : ""}${camButton("all", "Show the whole flight", "M2 21h20M4 21C5 1 17 1 19 17M15.500 14.500l3.500 3 2.500-4")}
         </div>
       </div>
-      <ol class="lv-steps" aria-label="Flight events">${steps.map((s, i) => `<li><button data-step="${i}"><span>${s.name}</span><small>${fmt(s.t, 1)} s</small></button></li>`).join("")}</ol>
       <p class="lv-call" aria-live="polite"></p>
       <div class="lv-card" hidden></div>
       <div class="lv-foot">
       <div class="lv-dials">${dial("v", "Speed", "m/s")}${dial("z", "Altitude", "m")}${dial("g", "Acceleration", "g")}</div>
-      <div class="lv-bar">
+      <div class="lv-arc">
+        <svg aria-hidden="true"><circle r="300"/><path class="track"/><path class="fill"/><path class="pin"/></svg>
+        <ol class="lv-steps" aria-label="Flight events">${marks.map((m, i) => `<li><button data-step="${i}" title="Go to ${fmt(m.t, 1)} s"><span>${m.name}</span></button></li>`).join("")}</ol>
         <p class="lv-clock"><strong data-r="t"></strong><span data-r="x"></span></p>
+      </div>
+      <div class="lv-bar">
+        <p class="lv-state"><span class="lv-rate" role="status"></span><span class="lv-note">Wind ${fmt(wind, 1)} m/s${wind ? " →" : ""} · Scroll to zoom</span></p>
         <div class="lv-line"><div class="lv-ticks" aria-hidden="true">${steps.map(s => `<i style="--at:${(s.t + COUNTDOWN) / (last + COUNTDOWN)}"></i>`).join("")}</div>
           <input type="range" min="${-COUNTDOWN}" max="${last}" step="0.01" aria-label="Flight time"></div>
         <div class="lv-keys">
@@ -106,8 +119,6 @@
           <button data-lv="fwd" title="Fast forward, ${FAST}× ( . )" aria-label="Fast forward">▶︎▶︎</button>
           <button data-lv="faster" title="Faster, ${FASTER}× ( . again)" aria-label="Faster forward">▶︎▶︎▶︎</button>
           <button data-lv="slow" class="lv-slow" title="Quarter speed">Slow</button>
-          <span class="lv-rate" role="status"></span>
-          <span class="lv-note">Wind ${fmt(wind, 1)} m/s${wind ? " →" : ""} · Scroll to zoom</span>
         </div>
       </div>
       </div>`;
@@ -115,7 +126,7 @@
     el.querySelectorAll("[data-r]").forEach(n => { read[n.dataset.r] = n; });
     const arcs = {};
     el.querySelectorAll("[data-arc]").forEach(n => { arcs[n.dataset.arc] = n; });
-    const stepButtons = [...el.querySelectorAll("[data-step]")];
+    const arcBox = $(".lv-arc"), stepButtons = [...el.querySelectorAll("[data-step]")];
 
     // ---------- Where things are ----------
 
@@ -153,11 +164,11 @@
         f.ground = H - foot + 10; f.x0 = W / 2 - (x0 + x1) / 2 * f.k;
         return f;
       }
-      const s = cam === "booster" && b ? b : r, chute = s.out.length ? ease(clamp((t - s.out[0].t) / 1.2, 0, 1)) : 0;
-      const close = Math.min(H * mix(0.32, 0.17, chute * (1 - s.fallen)), W * 0.4) / stack.length, far = 9;
+      const open = H - foot * 0.6, s = cam === "booster" && b ? b : r, chute = s.out.length ? ease(clamp((t - s.out[0].t) / 1.2, 0, 1)) : 0;
+      const close = Math.min(open * mix(0.36, 0.19, chute * (1 - s.fallen)), W * 0.4) / stack.length, far = 9;
       f.k = (far + Math.max(0, close - far) / (1 + (s.z / 6) ** 1.5)) * zoom;
-      f.size = Math.max(f.k, clamp(H * 0.2 * Math.sqrt(zoom), 34, 400) / stack.length);
-      f.ground = H * mix(0.53, 0.6, chute) + s.z * f.k + low(s) * f.size;
+      f.size = Math.max(f.k, clamp(open * 0.23 * Math.sqrt(zoom), 34, 400) / stack.length);
+      f.ground = open * mix(0.58, 0.67, chute) + s.z * f.k + low(s) * f.size;
       f.x0 = W / 2 - s.x * f.k;
       return f;
     }
@@ -395,8 +406,9 @@
       if (document.activeElement !== slider || rate) slider.value = time;
       slider.setAttribute("aria-valuetext", read.t.textContent + ", " + read.z.textContent + " meters up");
 
+      turnArc();
       const at = time < 0 ? -1 : steps.reduce((n, s, i) => s.t <= time ? i : n, -1), call = $(".lv-call");
-      if (at !== shownStep) { shownStep = at; stepButtons.forEach((b, i) => { b.classList.toggle("past", i <= at); b.classList.toggle("now", i === at); }); }
+      if (at !== shownStep) { shownStep = at; stepButtons.forEach((b, i) => { b.classList.toggle("past", marks[i].t <= time); }); }
       const fresh = at >= 0 && time - steps[at].t < 1.6 * Math.max(1, Math.abs(rate));
       const text = time < 0 ? String(Math.ceil(-time)) : fresh && !done ? steps[at].name : "";
       if (call.textContent !== text) { call.textContent = text; call.classList.toggle("count", time < 0); }
@@ -404,6 +416,29 @@
       if (done !== cardOpen) { cardOpen = done; if (done) card(); $(".lv-card").hidden = !done; }
       if (done && !told) { told = true; if (!failed) onLanded(); }
       draw();
+    }
+
+    // The event arc is the top of a big circle. Events are evenly spaced around it, and it turns
+    // so that the current moment is always at the top.
+    function turnArc() {
+      const R = 300, GAP = 20 * DEG, TOP = 52, w = arcBox.clientWidth, cx = w / 2, most = Math.min(0.95, Math.asin(Math.min(1, (cx - 8) / R)));
+      const n = marks.findIndex(m => m.t > time), at = time < 0 ? time / COUNTDOWN : n < 0 ? marks.length - 1 : n - 1 + (time - marks[n - 1].t) / (marks[n].t - marks[n - 1].t);
+      const spot = a => (cx + R * Math.sin(a)).toFixed(1) + " " + (TOP + R * (1 - Math.cos(a))).toFixed(1);
+      const part = (a, b) => b - a < 1e-4 ? "" : `M${spot(a)}A${R} ${R} 0 0 1 ${spot(b)}`;
+      const disc = arcBox.querySelector("circle");
+      disc.setAttribute("cx", cx); disc.setAttribute("cy", TOP + R);
+      const [track, fill, pin] = arcBox.querySelectorAll("path");
+      track.setAttribute("d", part(0, most));
+      fill.setAttribute("d", part(-most, 0));
+      pin.setAttribute("d", `M${cx} ${TOP + 7}l-6 10h12z`);
+      stepButtons.forEach((b, i) => {
+        const a = (i - at) * GAP, x = R * Math.sin(a), off = Math.abs(a) > 1.2 || Math.abs(x) > cx - 30;
+        b.style.visibility = off ? "hidden" : "";
+        if (off) return;
+        b.style.transform = `translate(${(cx + x).toFixed(1)}px, ${(TOP + R * (1 - Math.cos(a))).toFixed(1)}px) translate(-50%, -100%)`;
+        b.firstElementChild.style.transform = `translateX(${(Math.sin(a) * 52).toFixed(1)}px)`; // keeps the name clear of the line
+        b.style.opacity = clamp((cx - 30 - Math.abs(x)) / 30, 0, 1);
+      });
     }
 
     function setRate(v) {
@@ -445,7 +480,7 @@
       e.stopPropagation(); // the editor listens for clicks too
       if (b.dataset.lv) DO[b.dataset.lv]();
       else if (b.dataset.cam) setCam(b.dataset.cam);
-      else if (b.dataset.step) jump(steps[b.dataset.step].t);
+      else if (b.dataset.step) jump(marks[b.dataset.step].t);
     };
     slider.addEventListener("input", e => { e.stopPropagation(); jump(Number(slider.value), 0); });
     canvas.addEventListener("wheel", e => { e.preventDefault(); zoom = clamp(zoom * Math.exp(-e.deltaY * 0.0015), 0.15, 8); show(); }, { passive: false });

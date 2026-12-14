@@ -120,6 +120,8 @@
   const grams = kg => kg >= 1 ? fmt(kg, 2) + " kg" : fmt(kg * 1000) + " g";
   const $ = s => root.querySelector(s);
 
+  const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+
   let root, store, persist, notify, flew;
   let design, result;
   let sel = null;                       // "p1" (a part), "p1.i0" (something in a tube), "motor", "booster", or "launch"
@@ -137,19 +139,21 @@
 
     root.innerHTML = `
       <div class="sim-bar">
-        <select id="sim-open" aria-label="Open a design"></select>
-        <input id="sim-name" maxlength="40" aria-label="Design name">
-        <button class="btn btn-ghost btn-sm" data-do="save">Save</button>
-        <button class="btn btn-ghost btn-sm" data-do="delete">Delete</button>
-        <span class="sim-gap"></span>
         <div class="sim-views" role="group" aria-label="View">
-          <button data-view="design">Design</button><button data-view="flight">Report</button><button data-view="motors">Motors</button>
+          <button data-view="design">Design</button><button data-view="motors">Motors</button><button data-view="flight">Report</button>
         </div>
-        <span class="sim-gap"></span>
-        <button class="tool" data-do="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
-        <button class="tool" data-do="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
-        <button class="btn btn-ghost btn-sm" data-do="full">Full screen</button>
-        <button class="btn btn-primary sim-launch" data-do="launch">🚀 Launch</button>
+        <div class="sim-file">
+          <select id="sim-open" aria-label="Open a design"></select>
+          <input id="sim-name" maxlength="40" aria-label="Design name" title="Rename this rocket">
+          <button class="btn btn-ghost btn-sm" data-do="save">Save</button>
+          <button class="tool" data-do="delete" title="Delete from your designs" aria-label="Delete from your designs">${icon("M4 7h16M10 4h4M6 7l1 13h10l1-13M10 11v5M14 11v5")}</button>
+        </div>
+        <div class="sim-tools">
+          <button class="tool" data-do="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${icon("M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3")}</button>
+          <button class="tool" data-do="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${icon("M15 5l5 5-5 5M20 10H10a5 5 0 0 0 0 10h3")}</button>
+          <button class="tool" data-do="full"></button>
+          <button class="btn btn-primary sim-launch" data-do="launch">🚀 Launch</button>
+        </div>
       </div>
       <div class="sim-work" id="sim-work">
         <div id="sim-canvas" class="sim-canvas"></div>
@@ -180,7 +184,7 @@
     }, { passive: false });
     $("#sim-pop").addEventListener("pointerdown", dragPopup);
 
-    refresh();
+    renderFull(); refresh();
     setView("design");
   }
 
@@ -333,6 +337,12 @@
     $('[data-do="delete"]').hidden = savedIndex() < 0;
     $('[data-do="undo"]').disabled = !past.length;
     $('[data-do="redo"]').disabled = !future.length;
+  }
+
+  function renderFull() {
+    const on = !!document.fullscreenElement, b = $('[data-do="full"]'), label = on ? "Exit full screen" : "Full screen";
+    b.innerHTML = icon(on ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5");
+    b.title = label; b.setAttribute("aria-label", label);
   }
 
   function renderTree() {
@@ -751,7 +761,7 @@
   });
   document.addEventListener("fullscreenchange", () => {
     document.body.classList.toggle("sim-full", !!document.fullscreenElement);
-    if (active()) $('[data-do="full"]').textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+    if (active()) renderFull();
   });
   let lastSize = "";
   window.addEventListener("resize", () => {
