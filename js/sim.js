@@ -12,6 +12,9 @@
 //   { v: 2, name, parts: [nose, tube, ...], motor: { id, delay }, launch: {...} }
 // Tubes hold items: fins, chutes, streamers, and masses. A transition takes its
 // diameters from its neighbors, or uses its own "aft" when it's the last part.
+// A two-stage design also has booster: { id, wait }. The tube marked "booster: true" and
+// everything behind it is the booster, flown on that motor. It drops off at burnout, and
+// the upper stage's motor (design.motor) lights "wait" seconds later.
 // Designs use mm and grams, as the editor does. Everything in here is SI.
 
 (function () {
@@ -22,6 +25,8 @@
   const FABRIC = 0.067;          // kg/m2, ripstop nylon
   const ROUGHNESS = 60e-6;       // m, ordinary spray paint
   const LUG_CD = 0.02;
+  // Black-powder motors also sold with no delay, which can light the next stage directly.
+  const DIRECT = ["estes-b6", "estes-c6", "estes-c11", "estes-d12", "estes-e16", "estes-f15"];
 
   const MATERIALS = {
     nose: {
@@ -84,7 +89,8 @@
 
   // ---------- Mass, balance, and stability ----------
 
-  function analyze(d) {
+  // "cargo" is something extra on board: the upper stage's motor, while the booster flies.
+  function analyze(d, cargo) {
     const motor = motorById(d.motor.id);
     const at = layout(d), last = at[at.length - 1];
     const length = mm(last.x + last.length);
@@ -162,6 +168,8 @@
       });
     });
 
+    if (cargo) addMass(cargo.name, cargo.mass, cargo.x);
+
     // The motor sits flush with the tail, inside the last tube and any boat tail.
     let t = d.parts.length - 1, room = 0, inner = Infinity;
     if (d.parts[t].type === "transition") { room += d.parts[t].length; inner = d.parts[t].aft - 1; t--; }
@@ -182,6 +190,20 @@
       motorRoom: { width: inner, length: room },
       motorFits: motor.diameter <= inner && motor.length <= room
     };
+  }
+
+  // Index of the booster's first tube, or -1 for a single-stage rocket.
+  const boosterAt = d => d.booster ? d.parts.findIndex(p => p.booster) : -1;
+
+  // The whole rocket on the pad, plus the upper stage by itself if there is one.
+  function stages(d) {
+    const k = boosterAt(d);
+    if (k < 0) return { a: analyze(d), upper: null };
+    const parts = d.parts.slice(0, k), tail = parts[k - 1];
+    if (tail.type === "transition") parts[k - 1] = Object.assign({}, tail, { aft: d.parts[k].diameter });
+    const upper = analyze(Object.assign({}, d, { parts }));
+    const cargo = { name: "Upper stage motor", mass: g(upper.motor.mass), x: upper.length - mm(upper.motor.length) / 2 };
+    return { a: analyze(Object.assign({}, d, { motor: d.booster }), cargo), upper };
   }
 
   // ---------- Air and drag ----------
@@ -235,30 +257,38 @@
 
   // Positive launch angle and the rocket's tilt are both into the wind (-x);
   // the wind blows toward +x.
+  // With opts.upper, "a" is the whole stack and "upper" is what's left after staging.
   function fly(a, d, opts) {
-    const motor = motorModel(a.motor), air = atmosphere(d.launch);
+    const upper = opts.upper, top = upper || a;
+    const first = motorModel(a.motor), main = upper ? motorModel(top.motor) : first, air = atmosphere(d.launch);
+    const splitAt = upper ? first.burn : 0, lightAt = upper ? splitAt + d.booster.wait : 0, burnout = lightAt + main.burn;
     const wind = d.launch.wind, tilt = d.launch.angle * Math.PI / 180, rod = d.launch.rod;
     const ux = -Math.sin(tilt), uz = Math.cos(tilt);
-    const ejectAt = motor.burn + d.motor.delay, prop = g(a.motor.propellant);
-    let packed = opts.noChute ? [] : a.recovery.slice(), cda = 0;
+    const ejectAt = burnout + d.motor.delay;
+    let packed = opts.noChute ? [] : top.recovery.slice(), cda = 0, split = !upper, lit = !upper, dud = false;
 
     let t = 0, x = 0, z = 0, vx = 0, vz = 0, s = 0, phase = "rod";
-    const r = { points: [], events: [], openings: [], maxSpeed: 0, maxMach: 0, maxAccel: 0, apogee: 0, apogeeTime: 0, burn: motor.burn, averageThrust: motor.average };
+    const r = { points: [], events: [], openings: [], maxSpeed: 0, maxMach: 0, maxAccel: 0, apogee: 0, apogeeTime: 0, burn: burnout, averageThrust: first.average };
     const mark = name => r.events.push({ name, t, z: Math.max(0, z), v: Math.hypot(vx, vz) });
-    const massAt = used => a.launchMass - prop * used;
-    const bodyDrag = (v, atm, on) => 0.5 * atm.rho * v * v * a.Aref * dragCoefficient(a, v, atm, on);
+    const bodyDrag = (b, v, atm, on) => 0.5 * atm.rho * v * v * b.Aref * dragCoefficient(b, v, atm, on);
+    // What's flying at a given time, how heavy it is, and how hard it's being pushed.
+    function now(time) {
+      const below = upper && time < splitAt, body = below ? a : top;
+      const m = below ? first.at(time) : time < lightAt || dud ? { thrust: 0, used: 0 } : main.at(time - lightAt);
+      return { body, thrust: m.thrust, mass: body.launchMass - g(body.motor.propellant) * m.used };
+    }
 
     function accel(time, height, wx, wz) {
-      const { thrust, used } = motor.at(time);
+      const { body, thrust, mass } = now(time);
       const rx = wx - wind, v = Math.hypot(rx, wz);
-      const net = v > 1e-6 ? (thrust - bodyDrag(v, air(height), thrust > 0)) / (massAt(used) * v) : 0;
+      const net = v > 1e-6 ? (thrust - bodyDrag(body, v, air(height), thrust > 0)) / (mass * v) : 0;
       return [net * rx, net * wz - G];
     }
     function record(ax, az) {
-      const atm = air(z), v = Math.hypot(vx - wind, vz), thrust = motor.at(t).thrust;
+      const atm = air(z), v = Math.hypot(vx - wind, vz), { body, thrust } = now(t);
       r.points.push({
         t, z: Math.max(0, z), vz, x, accel: Math.hypot(ax, az) / G, mach: Math.hypot(vx, vz) / atm.a, thrust,
-        drag: phase === "chute" ? 0.5 * atm.rho * v * v * cda : bodyDrag(v, atm, thrust > 0), chute: phase === "chute"
+        drag: phase === "chute" ? 0.5 * atm.rho * v * v * cda : bodyDrag(body, v, atm, thrust > 0), chute: phase === "chute"
       });
     }
 
@@ -266,11 +296,11 @@
     while (t < 1200) {
       const dt = phase === "chute" ? 0.01 : 0.002;
       if (phase === "rod") {
-        const { thrust, used } = motor.at(t), v = Math.hypot(vx, vz);
-        let acc = (thrust - bodyDrag(v, air(0), thrust > 0)) / massAt(used) - G * uz;
+        const { body, thrust, mass } = now(t), v = Math.hypot(vx, vz);
+        let acc = (thrust - bodyDrag(body, v, air(0), thrust > 0)) / mass - G * uz;
         if (s === 0 && acc < 0) acc = 0; // the pad holds it up
         const vNew = v + acc * dt;
-        if (t > motor.burn && (s === 0 || vNew <= 0)) { r.failed = true; return r; }
+        if (t > first.burn && (s === 0 || vNew <= 0)) { r.failed = true; return r; }
         s += (v + vNew) / 2 * dt;
         ax = acc * ux; az = acc * uz;
         vx = vNew * ux; vz = vNew * uz; x = s * ux; z = s * uz;
@@ -283,7 +313,7 @@
       } else {
         // Implicit drag step: stays stable however suddenly a parachute opens.
         const rx = vx - wind, gz = vz - G * dt;
-        const f = 1 / (1 + 0.5 * air(z).rho * cda / massAt(1) * Math.hypot(rx, gz) * dt);
+        const f = 1 / (1 + 0.5 * air(z).rho * cda / (dud ? top.launchMass : top.launchMass - g(top.motor.propellant)) * Math.hypot(rx, gz) * dt);
         ax = (wind + rx * f - vx) / dt; az = (gz * f - vz) / dt;
         vx = wind + rx * f; vz = gz * f;
         x += vx * dt; z += vz * dt;
@@ -294,17 +324,29 @@
       if (phase !== "chute") {
         r.maxSpeed = Math.max(r.maxSpeed, speed);
         r.maxMach = Math.max(r.maxMach, speed / air(z).a);
-        if (t <= motor.burn) r.maxAccel = Math.max(r.maxAccel, Math.hypot(ax, az));
+        if (t <= burnout) r.maxAccel = Math.max(r.maxAccel, Math.hypot(ax, az));
       }
       if (z > r.apogee) { r.apogee = z; r.apogeeTime = t; }
-      if (!burned && t >= motor.burn) { burned = true; mark("Motor burnout"); }
+      if (!split && t >= splitAt) {
+        split = true; mark("Booster burns out and drops off");
+        if (!opts.noChute) r.booster = fall(a, upper, { t, x, z, vx, vz }, air, wind);
+      }
+      if (!lit && !dud && t >= lightAt) {
+        // Flight computers won't light a stage that's already on its way down.
+        if (apogeeSeen) { dud = true; r.dud = true; }
+        else {
+          lit = true; mark("Upper stage lights");
+          r.staging = { speed, z, tilt: Math.atan2(Math.abs(vx), vz) * 180 / Math.PI };
+        }
+      }
+      if (!burned && lit && t >= burnout) { burned = true; mark(upper ? "Upper stage burnout" : "Motor burnout"); }
       if (!apogeeSeen && phase !== "rod" && vz <= 0) {
         apogeeSeen = true; mark("Apogee");
         if (opts.stopAtApogee) return r;
       }
       if (phase !== "rod" && packed.length) {
         packed = packed.filter(c => {
-          const open = c.deploy === "eject" ? t >= ejectAt : apogeeSeen && (c.deploy === "apogee" || z <= c.altitude);
+          const open = c.deploy === "eject" ? !dud && t >= ejectAt : apogeeSeen && (c.deploy === "apogee" || z <= c.altitude);
           if (open) {
             r.openings.push({ label: c.label, deploy: c.deploy, speed, climbing: vz > 0 });
             mark(c.label + " opens");
@@ -313,7 +355,7 @@
           return !open;
         });
       }
-      if (t >= nextPoint) { record(ax, az); nextPoint = t + (t < motor.burn ? 0.02 : 0.05); }
+      if (t >= nextPoint) { record(ax, az); nextPoint = t + (t < burnout ? 0.02 : 0.05); }
       if (phase !== "rod" && z <= 0) { z = 0; break; }
     }
     r.landed = z <= 0;
@@ -327,22 +369,42 @@
     return r;
   }
 
+  // The empty booster's trip down after it separates. Its parachute, if it has one, opens at
+  // its own peak. Without one it tumbles, using OpenRocket's drag estimate for tumbling stages.
+  function fall(a, upper, from, air, wind) {
+    const chutes = a.recovery.slice(upper.recovery.length), sets = a.finSets.slice(upper.finSets.length);
+    const spread = [0, 0.5, 1, 1.41, 1.81, 1.73, 1.9];
+    const tumble = 0.56 * a.dia * (a.length - upper.length) + sets.reduce((sum, f) => sum + 1.42 * spread[f.count] * f.area, 0);
+    const mass = a.launchMass - g(a.motor.propellant) - upper.launchMass;
+    let { t, x, z, vx, vz } = from, cda = tumble, open = false, next = 0;
+    const points = [], dt = 0.005;
+    while (z > 0 && t < 1200) {
+      if (t >= next) { points.push({ t, x, z }); next = t + 0.05; }
+      if (!open && vz <= 0 && chutes.length) { open = true; cda = chutes.reduce((sum, c) => sum + c.cda, 0); }
+      const rx = vx - wind, gz = vz - G * dt, k = 1 / (1 + 0.5 * air(z).rho * cda / mass * Math.hypot(rx, gz) * dt);
+      vx = wind + rx * k; vz = gz * k;
+      x += vx * dt; z += vz * dt; t += dt;
+    }
+    points.push({ t, x, z: 0 });
+    return { points, mass, time: t, drift: x, landingSpeed: Math.abs(vz), chute: open };
+  }
+
   // Full analysis of a design. "problem" is set when no flight can be predicted.
   function simulate(d) {
-    const a = analyze(d);
-    if (!a.motorFits) return { a, problem: "fit" };
-    if (a.margin < 0) return { a, problem: "unstable" };
-    const flight = fly(a, d, {});
-    if (flight.failed) return { a, flight, problem: "thrust" };
-    const coast = fly(a, d, { noChute: true, stopAtApogee: true });
+    const { a, upper } = stages(d);
+    if (!a.motorFits || (upper && !upper.motorFits)) return { a, upper, problem: "fit" };
+    if (a.margin < 0 || (upper && upper.margin < 0)) return { a, upper, problem: "unstable" };
+    const flight = fly(a, d, { upper });
+    if (flight.failed) return { a, upper, flight, problem: "thrust" };
+    const coast = fly(a, d, { upper, noChute: true, stopAtApogee: true });
     flight.bestDelay = Math.max(0, coast.apogeeTime - flight.burn);
     flight.thrustToWeight = flight.averageThrust / (a.launchMass * G);
-    return { a, flight };
+    return { a, upper, flight };
   }
 
   const nearestDelay = (motor, want) => motor.delays.reduce((p, c) => Math.abs(c - want) < Math.abs(p - want) ? c : p);
 
-  // Flies the design on every motor, each with its best available delay.
+  // Flies the design on every motor (in the upper stage, if there are two), each with its best available delay.
   function compareMotors(d) {
     return window.RC_MOTORS.map(motor => {
       const trial = Object.assign({}, d, { motor: { id: motor.id, delay: motor.delays[0] } });
@@ -374,5 +436,5 @@
     };
   }
 
-  window.RC_SIM = { simulate, analyze, layout, fly, compareMotors, nearestDelay, upgrade, noseRadius, motorModel, motorById, MATERIALS };
+  window.RC_SIM = { simulate, analyze, stages, boosterAt, DIRECT, layout, fly, compareMotors, nearestDelay, upgrade, noseRadius, motorModel, motorById, MATERIALS };
 })();

@@ -15,6 +15,9 @@ Open `index.html` in a browser. That's all you need.
 |---|---|
 | `index.html` | Page shell: header, footer, and script tags |
 | `css/style.css` | All styles |
+| `js/cheats.js` | Formulas on each course's cheat sheet |
+| `js/clubs.js` | Rocketry clubs and where they fly |
+| `js/pages.js` | Text of the company and legal pages |
 | `js/data.js` | Courses and what unlocks them, plans, achievements, and sample forum and friends data |
 | `js/lessons.js` | Lesson text, figures, and quizzes |
 | `js/math.js` | Turns LaTeX-style equations into MathML |
@@ -26,10 +29,10 @@ Open `index.html` in a browser. That's all you need.
 | `js/motors.js` | Motor specs and thrust curves from ThrustCurve.org |
 
 ## Routes
-`#/` landing · `#/learn` dashboard · `#/course` course catalog · `#/module/:id` · `#/lesson/:module/:lesson` · `#/quiz/:module` · `#/forum` · `#/forum/c/:category` · `#/forum/t/:thread` · `#/friends` · `#/simulator` · `#/altitudes` · `#/plans` · `#/login` · `#/signup`
+`#/` landing · `#/learn` dashboard · `#/course` course catalog · `#/module/:id` · `#/cheats/:module` · `#/lesson/:module/:lesson` · `#/quiz/:module` · `#/forum` · `#/forum/c/:category` · `#/forum/t/:thread` · `#/friends` · `#/simulator` · `#/achievements` · `#/altitudes` · `#/plans` · `#/clubs` · `#/about` · `#/contact` · `#/investors` · `#/careers` · `#/terms` · `#/privacy` · `#/safety` · `#/login` · `#/signup`
 
 ## Simulator
-The simulator is a simplified take on OpenRocket. It adds up mass and CG from the parts, finds the CP with the Barrowman equations, estimates drag from the rocket's shape, and steps the flight through time with wind.
+The simulator is a simplified take on OpenRocket. It adds up mass and CG from the parts, finds the CP with the Barrowman equations, estimates drag from the rocket's shape, and steps the flight through time with wind. Two-stage rockets work too: the booster drops off at burnout, and the upper stage then flies on its own mass, drag, and stability.
 
 Rockets can have several body tubes, transitions, fin sets, masses, parachutes, and streamers, including dual deployment. It leaves out some things OpenRocket has: multiple stages, motor clusters, rotation (a stable rocket is assumed to point into the airflow), and drag near or above the speed of sound. Use OpenRocket for a real certification flight.
 

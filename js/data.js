@@ -5,16 +5,17 @@ window.RC_DATA = {
   // Courses. "requires" lists the courses that unlock each one, and "at" is its
   // [column, row] on the flowchart. Lessons and quizzes are in lessons.js. Courses
   // that aren't written yet have available: false and a list of planned "topics".
+  // Courses without free: true are part of the Pro plan.
   modules: [
     Object.assign({
       id: "fundamentals", title: "Rocketry Fundamentals", icon: "🚀", colors: ["#ff6b35", "#c2307a"],
       blurb: "The physics of flight, rocket parts, stability, motors, and safety.",
-      level: "Beginner", at: [0, 2], requires: [], available: true
+      level: "Beginner", at: [0, 2], requires: [], free: true, available: true
     }, window.RC_LESSONS.fundamentals),
     Object.assign({
       id: "design-sim", title: "Designing and Simulating Rockets", icon: "📐", colors: ["#2a78d6", "#5b3fc4"],
       blurb: "Size a rocket, predict its flight by hand, and check it in the simulator.",
-      level: "Intermediate", at: [1, 2], requires: ["fundamentals"], available: true
+      level: "Intermediate", at: [1, 1], requires: ["fundamentals"], free: true, available: true
     }, window.RC_LESSONS["design-sim"]),
     {
       id: "recovery", title: "Recovery Systems", icon: "🪂", colors: ["#12897b", "#1c5fa8"],
@@ -25,7 +26,7 @@ window.RC_DATA = {
     {
       id: "propulsion", title: "Rocket Propulsion", icon: "🔥", colors: ["#d64545", "#7a2a6b"],
       blurb: "Nozzles, combustion, and what makes one propellant better than another.",
-      level: "Intermediate", at: [1, 1], requires: ["fundamentals"], available: false, lessons: [],
+      level: "Intermediate", at: [1, 0], requires: ["fundamentals"], available: false, lessons: [],
       topics: [["🌀", "Nozzle Theory"], ["🔥", "Combustion and Exhaust Velocity"], ["⚖️", "Comparing Solids, Hybrids, and Liquids"]]
     },
     {
@@ -97,7 +98,7 @@ window.RC_DATA = {
     {
       id: "spaceshot", title: "Spaceshot", icon: "🌌", colors: ["#1b1f4b", "#6a2c91"],
       blurb: "Put it all together for a flight past the Kármán line, 100 km up.",
-      level: "Expert", at: [5, 2], requires: ["aero", "level3", "staging"], available: false, lessons: [],
+      level: "Expert", at: [5, 1], requires: ["aero", "level3", "staging"], available: false, lessons: [],
       topics: [["🗺️", "Trajectory and Landing Dispersion"], ["🌡️", "Aerodynamic Heating"], ["📡", "Tracking and Recovery from Space"], ["📜", "Licensing and Range Safety"]]
     },
     {
@@ -126,13 +127,61 @@ window.RC_DATA = {
     }
   ],
 
-  achievements: [
-    { id: "first-lesson", icon: "🚀", title: "Liftoff", desc: "Finish your first lesson." },
-    { id: "module-reader", icon: "📘", title: "Bookworm", desc: "Finish every lesson in a course." },
-    { id: "quiz-pass", icon: "🎯", title: "On Target", desc: "Pass a course quiz." },
-    { id: "quiz-perfect", icon: "🏆", title: "Perfect Apogee", desc: "Score 100% on a quiz." },
-    { id: "first-post", icon: "💬", title: "Mission Control", desc: "Start a forum thread." }
+  // What earns each one is in app.js: RULES for anything that can be counted, and award() for the rest.
+  // Tiers run from easiest to hardest. Each achievement earns its tier's XP.
+  tiers: [
+    { id: "cloud", name: "Cloud", xp: 50, desc: "First steps around the site." },
+    { id: "orbit", name: "Orbit", xp: 100, desc: "You're getting the hang of it." },
+    { id: "moon", name: "Moon", xp: 200, desc: "These take real skill or steady practice." },
+    { id: "sun", name: "Sun", xp: 500, desc: "Hard to reach. Plan on a lot of practice." },
+    { id: "hole", name: "Black Hole", xp: 1000, desc: "The hardest of all." }
   ],
+  achievements: [
+    { id: "first-lesson", tier: "cloud", icon: "🚀", title: "Liftoff", desc: "Finish your first lesson." },
+    { id: "quiz-pass", tier: "cloud", icon: "🎯", title: "On Target", desc: "Pass a course quiz." },
+    { id: "night-launch", tier: "cloud", icon: "🌙", title: "Night Launch", desc: "Finish a lesson between 10 pm and 5 am." },
+    { id: "first-flight", tier: "cloud", icon: "🕹️", title: "Test Pilot", desc: "Fly a rocket in the simulator." },
+    { id: "first-design", tier: "cloud", icon: "📐", title: "Blueprint", desc: "Save a rocket design." },
+    { id: "lawn-dart", tier: "cloud", icon: "🌱", title: "Lawn Dart", desc: "Simulate a flight that lands with no parachute open." },
+    { id: "first-post", tier: "cloud", icon: "💬", title: "Mission Control", desc: "Start a forum thread." },
+    { id: "first-reply", tier: "cloud", icon: "📻", title: "Copy That", desc: "Reply to a forum thread." },
+    { id: "launch-report", tier: "cloud", icon: "📝", title: "Flight Report", desc: "Start a thread in Launch Reports." },
+    { id: "lesson-talk", tier: "cloud", icon: "🙋", title: "Class Participation", desc: "Comment in a lesson's discussion." },
+    { id: "friend-request", tier: "cloud", icon: "📨", title: "Reaching Out", desc: "Send a friend request." },
+    { id: "wingmate", tier: "cloud", icon: "🤝", title: "Wingmate", desc: "Accept a friend request." },
+    { id: "sightseer", tier: "cloud", icon: "🔭", title: "Sightseer", desc: "Zoom out to the Space Station on the Altitudes page." },
+
+    { id: "five-lessons", tier: "orbit", icon: "📚", title: "Well Read", desc: "Finish 5 lessons." },
+    { id: "module-reader", tier: "orbit", icon: "📘", title: "Bookworm", desc: "Finish every lesson in a course." },
+    { id: "quiz-comeback", tier: "orbit", icon: "🔁", title: "Relaunch", desc: "Pass a quiz you failed before." },
+    { id: "streak-3", tier: "orbit", icon: "🔥", title: "Ignition", desc: "Reach a 3-day streak." },
+    { id: "xp-500", tier: "orbit", icon: "⚡", title: "Boost Phase", desc: "Earn 500 XP." },
+    { id: "all-green", tier: "orbit", icon: "✅", title: "Go for Launch", desc: "Fly your own design with every check green." },
+    { id: "three-designs", tier: "orbit", icon: "🏭", title: "Fleet Builder", desc: "Save 3 rocket designs." },
+    { id: "two-stage", tier: "orbit", icon: "🪜", title: "Stage Two", desc: "Fly a rocket with two stages." },
+    { id: "five-votes", tier: "orbit", icon: "👍", title: "Good Signal", desc: "Upvote 5 posts." },
+
+    { id: "quiz-perfect", tier: "moon", icon: "🏆", title: "Perfect Apogee", desc: "Score 100% on a quiz." },
+    { id: "two-courses", tier: "moon", icon: "🎓", title: "Double Major", desc: "Pass the quizzes in 2 courses." },
+    { id: "streak-7", tier: "moon", icon: "☄️", title: "Sustained Burn", desc: "Reach a 7-day streak." },
+    { id: "xp-1500", tier: "moon", icon: "🛰️", title: "Orbital Velocity", desc: "Earn 1,500 XP." },
+    { id: "mach-07", tier: "moon", icon: "💨", title: "Pushing Mach", desc: "Reach Mach 0.7 in the simulator." },
+    { id: "bullseye", tier: "moon", icon: "📍", title: "Spot Landing", desc: "Land within 10 m of the pad in wind of 3 m/s or more." },
+    { id: "ten-posts", tier: "moon", icon: "📣", title: "Capcom", desc: "Write 10 posts, replies, or comments." },
+
+    { id: "perfect-two", tier: "sun", icon: "💎", title: "Flawless Record", desc: "Score 100% on 2 quizzes." },
+    { id: "streak-30", tier: "sun", icon: "🌋", title: "Full Duration", desc: "Reach a 30-day streak." },
+    { id: "mile-high", tier: "sun", icon: "🏔️", title: "Mile High", desc: "Reach 5,280 ft (1,609 m) in the simulator." },
+    { id: "xp-5000", tier: "sun", icon: "☀️", title: "Stellar", desc: "Earn 5,000 XP." },
+
+    { id: "streak-100", tier: "hole", icon: "🌞", title: "Eternal Flame", desc: "Reach a 100-day streak." },
+    { id: "streak-365", tier: "hole", icon: "🗓️", title: "Once Around the Sun", desc: "Reach a 365-day streak." },
+    { id: "every-course", tier: "hole", icon: "🌌", title: "Event Horizon", desc: "Pass the quiz in every course on the map." },
+    { id: "collector", tier: "hole", icon: "🌀", title: "Singularity", desc: "Earn every Cloud, Orbit, Moon, and Sun achievement." }
+  ],
+
+  // Invite link for the Discord server. While it's empty, the menu item says it's coming soon.
+  discord: "",
 
   // Subscription plans. Prices and paid features are placeholders.
   currentPlan: "free",

@@ -1,7 +1,7 @@
 // Turns a small subset of LaTeX into MathML, which browsers draw natively, so
 // lessons can have equations without loading a library.
 //   $...$    inline        $$...$$    on its own line
-// Supports ^ _ {} \frac \sqrt \text \dot \bar \vec, Greek letters, common
+// Supports ^ _ {} \frac \sqrt \text \dot \bar \hat \vec, Greek letters, common
 // functions, and the symbols listed below. Unknown commands throw an error.
 
 (function () {
@@ -9,14 +9,14 @@
 
   const GREEK = {
     alpha: "α", beta: "β", gamma: "γ", delta: "δ", theta: "θ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", rho: "ρ",
-    sigma: "σ", tau: "τ", phi: "φ", omega: "ω", zeta: "ζ", Delta: "Δ", Sigma: "Σ", Omega: "Ω", ell: "ℓ", infty: "∞"
+    sigma: "σ", tau: "τ", phi: "φ", omega: "ω", zeta: "ζ", eta: "η", varepsilon: "ε", Delta: "Δ", Sigma: "Σ", Omega: "Ω", ell: "ℓ", infty: "∞"
   };
   const OPS = {
     cdot: "⋅", times: "×", le: "≤", ge: "≥", lt: "<", gt: ">", ne: "≠", approx: "≈", pm: "±", propto: "∝", to: "→",
     Rightarrow: "⇒", sum: "∑", int: "∫", partial: "∂", degree: "°", "%": "%"
   };
-  const FUNCTIONS = ["ln", "log", "sin", "cos", "tan", "arctan", "tanh", "cosh", "exp", "max", "min"];
-  const ACCENTS = { dot: "˙", bar: "¯", vec: "→" };
+  const FUNCTIONS = ["ln", "log", "sin", "cos", "tan", "arctan", "arcsin", "tanh", "cosh", "exp", "max", "min"];
+  const ACCENTS = { dot: "˙", bar: "¯", hat: "^", vec: "→" };
   const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
   function toMathML(tex, display) {

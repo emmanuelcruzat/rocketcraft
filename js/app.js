@@ -21,6 +21,9 @@
       posts: [],         // threads the user started
       replies: {},       // threadId or "moduleId/lessonId" -> [reply]
       votes: {},         // "threadId" or "threadId/index" -> 1
+      days: [],          // dates the user learned something, like "2026-12-13"
+      bestStreak: 0,
+      quizFailed: {},    // moduleId -> true, for quizzes failed at least once
       friends: D.friends.slice(),
       requests: D.friendRequests.slice(),
       sent: [],
@@ -47,6 +50,7 @@
   let state = loadState();
 
   function save() {
+    checkRules();
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* private mode */ }
   }
 
@@ -132,21 +136,188 @@
   }
 
   let toastTimer;
-  function toast(html) {
+  function toast(html, time) {
     const el = document.getElementById("toast");
     el.innerHTML = html;
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+    toastTimer = setTimeout(() => el.classList.remove("show"), time || 3200);
   }
 
-  function award(id) {
-    if (state.achievements[id]) return;
+  // ---------- Streak ----------
+
+  // Days are counted in the user's own time zone.
+  const dayKey = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  const daysAgo = n => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - n); };
+  const activeOn = n => state.days.includes(dayKey(daysAgo(n)));
+
+  // Days in a row up to today. Today doesn't break the streak until it's over.
+  function streak() {
+    let n = activeOn(0) ? 0 : 1, count = 0;
+    while (activeOn(n)) { n++; count++; }
+    return count;
+  }
+
+  // Call when the user finishes a lesson or quiz, or flies a rocket.
+  function learnedToday() {
+    if (activeOn(0)) return;
+    state.days.push(dayKey(new Date()));
+    const n = streak();
+    state.bestStreak = Math.max(state.bestStreak, n);
+    celebrate({ icon: "🔥", title: n === 1 ? "Streak started" : n + "-day streak", text: n === 1 ? "Come back tomorrow to keep it going." : "You're on a roll.", xp: 0 });
+    save();
+  }
+
+  function streakHtml() {
+    const n = streak(), today = activeOn(0);
+    const text = today ? "You're done for today. Come back tomorrow to keep it going." : `Finish a lesson, take a quiz, or fly a rocket in the simulator today to ${n ? "keep it going" : "start one"}.`;
+    return `
+  <div class="card streak">
+    <span class="streak-flame ${today ? "lit" : ""}" aria-hidden="true">🔥</span>
+    <div class="streak-text"><h2>${n ? n + "-day streak" : "No streak yet"}</h2><p class="muted">${text}${state.bestStreak > n ? ` Your best is ${state.bestStreak} ${state.bestStreak === 1 ? "day" : "days"}.` : ""}</p></div>
+    <ol class="week">${[6, 5, 4, 3, 2, 1, 0].map(k => {
+      const d = daysAgo(k), on = activeOn(k);
+      return `<li class="${on ? "on" : ""} ${k ? "" : "today"}"><span aria-hidden="true">${d.toLocaleDateString("en-US", { weekday: "narrow" })}</span><i aria-hidden="true">${on ? "✓" : ""}</i><span class="sr-only">${d.toLocaleDateString("en-US", { weekday: "long" })}: ${on ? "done" : "not done"}</span></li>`;
+    }).join("")}</ol>
+  </div>`;
+  }
+
+  // ---------- Achievements ----------
+
+  // Achievements that can be counted: id -> [how many so far, how many it takes].
+  // They're checked on every save. The rest are given out by award() when they happen.
+  const size = o => Object.keys(o).length;
+  const repliesIn = lessons => Object.entries(state.replies).filter(([id]) => id.includes("/") === lessons).reduce((n, [, list]) => n + list.length, 0);
+  const passed = () => D.modules.filter(quizPassed), perfect = () => Object.values(state.quizBest).filter(p => p === 100).length;
+  const RULES = {
+    "first-lesson": () => [size(state.lessonsDone), 1],
+    "five-lessons": () => [size(state.lessonsDone), 5],
+    "module-reader": () => [D.modules.filter(m => m.available && m.lessons.every(l => state.lessonsDone[m.id + "/" + l.id])).length, 1],
+    "quiz-pass": () => [passed().length, 1],
+    "two-courses": () => [passed().length, 2],
+    "quiz-perfect": () => [perfect(), 1],
+    "perfect-two": () => [perfect(), 2],
+    "quiz-comeback": () => [passed().filter(m => state.quizFailed[m.id]).length, 1],
+    "streak-3": () => [state.bestStreak, 3],
+    "streak-7": () => [state.bestStreak, 7],
+    "streak-30": () => [state.bestStreak, 30],
+    "streak-100": () => [state.bestStreak, 100],
+    "streak-365": () => [state.bestStreak, 365],
+    "xp-5000": () => [state.xp, 5000],
+    "every-course": () => [passed().length, D.modules.length],
+    collector: () => { const rest = D.achievements.filter(a => a.tier !== "hole"); return [rest.filter(a => state.achievements[a.id]).length, rest.length]; },
+    "xp-500": () => [state.xp, 500],
+    "xp-1500": () => [state.xp, 1500],
+    "first-design": () => [state.sim.saved.length, 1],
+    "three-designs": () => [state.sim.saved.length, 3],
+    "first-post": () => [state.posts.length, 1],
+    "launch-report": () => [state.posts.filter(p => p.category === "launches").length, 1],
+    "first-reply": () => [repliesIn(false), 1],
+    "lesson-talk": () => [repliesIn(true), 1],
+    "ten-posts": () => [state.posts.length + repliesIn(false) + repliesIn(true), 10],
+    "five-votes": () => [size(state.votes), 5],
+    "friend-request": () => [state.sent.length, 1]
+  };
+
+  const tierOf = a => D.tiers.find(t => t.id === a.tier);
+
+  function grant(id) {
+    if (state.achievements[id]) return false;
     const a = D.achievements.find(x => x.id === id);
     state.achievements[id] = new Date().toISOString();
-    state.xp += 50;
-    save();
-    toast(`<span class="toast-icon">${a.icon}</span><span><strong>Achievement unlocked: ${esc(a.title)}</strong><br>${esc(a.desc)} +50 XP</span>`);
+    const tier = tierOf(a);
+    state.xp += tier.xp;
+    celebrate({ icon: a.icon, title: `${a.title} (${tier.name})`, text: a.desc, xp: tier.xp });
+    return true;
+  }
+
+  function checkRules() {
+    // Each one earns XP, which can earn another, so go around until nothing changes.
+    let again = true;
+    while (again) {
+      again = false;
+      for (const [id, rule] of Object.entries(RULES)) {
+        if (state.achievements[id]) continue;
+        const [have, need] = rule();
+        if (have >= need && grant(id)) again = true;
+      }
+    }
+  }
+
+  function award(...ids) {
+    if (ids.map(grant).some(Boolean)) save();
+  }
+
+  // Things earned at the same moment share one message.
+  let earnedNow = [];
+  function celebrate(item) {
+    if (!earnedNow.length) setTimeout(() => {
+      const list = earnedNow, xp = list.reduce((n, x) => n + x.xp, 0), badges = list.filter(x => x.xp);
+      earnedNow = [];
+      renderChips();
+      const one = list[0];
+      toast(list.length === 1
+        ? `<span class="toast-icon">${one.icon}</span><span><strong>${one.xp ? "Achievement unlocked: " : ""}${esc(one.title)}</strong><br>${esc(one.text)}${xp ? ` +${xp} XP` : ""}</span>`
+        : `<span class="toast-icon">${badges[0] ? badges[0].icon : one.icon}</span><span><strong>${badges.length > 1 ? badges.length + " achievements unlocked" : "Achievement unlocked"}</strong><br>${list.slice(0, 4).map(x => esc(x.title)).join(", ")}${list.length > 4 ? `, and ${list.length - 4} more` : ""}${xp ? `. +${xp} XP` : ""}</span>`, 3200 + list.length * 600);
+    });
+    earnedNow.push(item);
+  }
+
+  // The simulator calls this each time a flight is shown.
+  function flew({ flight, upper, green, own, wind }) {
+    learnedToday();
+    award(...Object.entries({
+      "first-flight": true,
+      "all-green": green && own,
+      "two-stage": upper && flight.staging,
+      "mile-high": flight.apogee >= 1609.344,
+      "mach-07": flight.maxMach >= 0.7,
+      bullseye: !flight.ballistic && wind >= 3 && Math.abs(flight.drift) <= 10,
+      "lawn-dart": flight.ballistic
+    }).filter(x => x[1]).map(x => x[0]));
+  }
+
+  function renderChips() {
+    const n = streak(), el = document.getElementById("nav-streak");
+    document.getElementById("nav-xp").textContent = state.xp + " XP";
+    el.innerHTML = `<span aria-hidden="true">🔥</span> ${n}`;
+    el.setAttribute("aria-label", n + "-day streak. See your achievements.");
+    el.classList.toggle("lit", activeOn(0));
+  }
+
+  function badgeHtml(a) {
+    const got = state.achievements[a.id], [have, need] = RULES[a.id] ? RULES[a.id]() : [0, 1];
+    return `
+      <div class="badge tier-${a.tier} ${got ? "earned" : ""}">
+        <span class="badge-icon" aria-hidden="true"><span>${a.icon}</span></span>
+        <span class="badge-tier">${tierOf(a).name}</span>
+        <strong>${esc(a.title)}</strong>
+        <span class="muted small">${esc(a.desc)}</span>
+        ${got ? `<span class="badge-foot">✓ Earned ${new Date(got).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>`
+          : need > 1 ? `<span class="badge-foot">${progressBar(Math.min(100, Math.round(have / need * 100)), a.title)}${Math.min(have, need).toLocaleString("en-US")} of ${need.toLocaleString("en-US")}</span>` : ""}
+      </div>`;
+  }
+
+  // For the dashboard: the latest few earned, then whatever is closest to being earned.
+  function badgePreview() {
+    const near = a => { const [have, need] = RULES[a.id] ? RULES[a.id]() : [0, 1]; return have / need; };
+    const got = D.achievements.filter(a => state.achievements[a.id]).sort((p, q) => state.achievements[q.id].localeCompare(state.achievements[p.id]));
+    const rest = D.achievements.filter(a => !state.achievements[a.id]).sort((p, q) => near(q) - near(p));
+    const show = got.slice(0, 3).concat(rest);
+    return show.concat(got.slice(3)).slice(0, 6);
+  }
+
+  function viewAchievements() {
+    const got = D.achievements.filter(a => state.achievements[a.id]).length, count = t => { const list = D.achievements.filter(a => a.tier === t.id); return [list.filter(a => state.achievements[a.id]).length, list.length]; };
+    return `
+<div class="container page">
+  <div class="dash-head"><div><h1>Achievements</h1><p class="muted">${got} of ${D.achievements.length} earned. Harder tiers are worth more XP.</p></div></div>
+  ${streakHtml()}
+  <div class="tiers">${D.tiers.map(t => `<div class="tier tier-${t.id}"><span class="badge-icon" aria-hidden="true"></span><strong>${t.name}</strong><span class="muted small">${count(t)[0]} of ${count(t)[1]}</span></div>`).join("")}</div>
+  ${D.tiers.map(t => `<h2 class="section-title left tier-title">${t.name} <span class="muted small">${t.xp.toLocaleString("en-US")} XP each</span></h2>
+  <p class="muted tier-desc">${t.desc}</p>
+  <div class="badges">${D.achievements.filter(a => a.tier === t.id).map(badgeHtml).join("")}</div>`).join("")}
+</div>`;
   }
 
   // ---------- Views ----------
@@ -234,6 +405,7 @@
       <p class="muted">Pick up where you left off, or explore what's coming next.</p>
     </div>
     <div class="stats">
+      <div class="stat"><span class="stat-num">${streak()}</span><span class="stat-label">Streak</span></div>
       <div class="stat"><span class="stat-num">${state.xp}</span><span class="stat-label">XP</span></div>
       <div class="stat"><span class="stat-num">${Object.keys(state.lessonsDone).length}</span><span class="stat-label">Lessons</span></div>
       <div class="stat"><span class="stat-num">${earned.length}/${D.achievements.length}</span><span class="stat-label">Badges</span></div>
@@ -252,6 +424,8 @@
     <div><p class="eyebrow">All caught up</p><h2>You've finished every available course 🎉</h2><p class="muted">New courses are on the way.</p></div>
   </div>`}
 
+  ${streakHtml()}
+
   <div class="title-row">
     <h2 class="section-title left">Your courses</h2>
     <a class="btn btn-ghost btn-sm" href="#/course">See all courses</a>
@@ -260,15 +434,11 @@
     ${D.modules.filter(m => m.available).map(courseCard).join("")}
   </div>
 
-  <h2 class="section-title left">Achievements</h2>
-  <div class="badges">
-    ${D.achievements.map(a => `
-      <div class="badge ${state.achievements[a.id] ? "earned" : ""}" title="${esc(a.desc)}">
-        <span class="badge-icon">${a.icon}</span>
-        <strong>${esc(a.title)}</strong>
-        <span class="muted small">${esc(a.desc)}</span>
-      </div>`).join("")}
+  <div class="title-row">
+    <h2 class="section-title left">Achievements</h2>
+    <a class="btn btn-ghost btn-sm" href="#/achievements">See all ${D.achievements.length}</a>
   </div>
+  <div class="badges">${badgePreview().map(badgeHtml).join("")}</div>
 </div>`;
   }
 
@@ -294,23 +464,37 @@
 
   // Every course on one big flowchart, with arrows showing what unlocks what.
   // pan-zoom.js lets you move around it.
-  const FLOW = { cw: 392, ch: 136, gx: 72, gy: 28 };
+  const FLOW = { cw: 216, ch: 68, gx: 56, gy: 34 };
   const flowX = m => m.at[0] * (FLOW.cw + FLOW.gx), flowY = m => m.at[1] * (FLOW.ch + FLOW.gy);
+
+  // A small card for the flowchart. The course page has the rest.
+  function flowCard(m) {
+    const status = courseStatus(m), pct = moduleProgress(m).pct;
+    const sub = { done: "✓ Completed", open: pct ? pct + "% done" : "Ready to start", locked: "🔒 Locked" }[status];
+    return `
+<a class="course-card mini ${status}" href="#/module/${m.id}" title="${esc(m.blurb)}">
+  <span class="mini-icon" style="--c1:${m.colors[0]};--c2:${m.colors[1]}" aria-hidden="true">${m.icon}</span>
+  <span class="mini-text"><strong>${esc(m.title)}</strong>${sub ? `<span>${sub}</span>` : `<span class="sr-only">Coming soon</span>`}</span>
+  ${m.free ? "" : `<span class="pro-tag">Pro</span>`}
+  ${status === "open" && pct ? `<span class="course-bar" style="width:${pct}%"></span>` : ""}
+</a>`;
+  }
+
   let flowView = {}; // where the user left the flowchart
 
   function courseFlow() {
     const { cw, ch, gx } = FLOW;
     const W = Math.max(...D.modules.map(flowX)) + cw, H = Math.max(...D.modules.map(flowY)) + ch;
     const edges = D.modules.flatMap(m => m.requires.map(id => {
-      const from = moduleById(id), lit = quizPassed(from);
+      const from = moduleById(id), lit = m.available && quizPassed(from);
       // Run level until the last gap, then bend, so longer arrows only need their row kept clear.
       const x0 = flowX(from) + cw, y0 = flowY(from) + ch / 2, x1 = flowX(m) - 6, y1 = flowY(m) + ch / 2, start = flowX(m) - gx, bend = x1 - 14, mid = (start + bend) / 2;
       return `<path class="${lit ? "lit" : ""}" marker-end="url(#${lit ? "flow-lit" : "flow-arrow"})" d="M${x0} ${y0}H${start}C${mid} ${y0} ${mid} ${y1} ${bend} ${y1}H${x1}"/>`;
     }));
     return `
 <div class="flow" style="width:${W}px;height:${H}px">
-  <svg width="${W}" height="${H}" aria-hidden="true"><defs>${[["flow-arrow", "#8d9ab5"], ["flow-lit", "#1f9d55"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="${c}"/></marker>`).join("")}</defs>${edges.join("")}</svg>
-  ${D.modules.map(m => `<div class="flow-item" style="left:${flowX(m)}px;top:${flowY(m)}px;width:${cw}px;height:${ch}px">${courseCard(m)}</div>`).join("")}
+  <svg width="${W}" height="${H}" aria-hidden="true"><defs>${[["flow-arrow", "#b4bed1"], ["flow-lit", "#1f9d55"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="${c}"/></marker>`).join("")}</defs>${edges.join("")}</svg>
+  ${D.modules.map(m => `<div class="flow-item" style="left:${flowX(m)}px;top:${flowY(m)}px;width:${cw}px;height:${ch}px">${flowCard(m)}</div>`).join("")}
 </div>`;
   }
 
@@ -324,11 +508,11 @@
   function nextStep() { return steps.find(s => stepStatus(s) === "open"); }
 
   function viewCourses() {
-    const next = nextStep(), ready = D.modules.filter(m => m.available);
+    const next = nextStep();
     return `
 <div class="flow-page">
   <div class="container dash-head">
-    <div><h1>Courses</h1><p class="muted">${ready.length} open now, ${D.modules.length - ready.length} on the way. Pass a course's quiz to unlock the next ones.</p></div>
+    <div><h1>Courses</h1><p class="muted">${D.modules.filter(m => m.free).length} free courses. The ${D.modules.filter(m => !m.free).length} marked <span class="pro-tag">Pro</span> are coming soon to the <a href="#/plans">Pro plan</a>.</p></div>
     ${next ? `<a class="btn btn-primary" href="${next.href}">${Object.keys(state.lessonsDone).length ? "Continue" : "Start"}: ${esc(next.title)} →</a>` : ""}
   </div>
   <div class="flow-view" tabindex="0" role="group" aria-label="Course flowchart. Arrow keys move, plus and minus zoom, zero shows everything.">
@@ -414,16 +598,17 @@
     const link = x => `<a href="#/module/${x.id}">${esc(x.title)}</a>`;
     return `
 <div class="course-hero" style="--c1:${m.colors[0]};--c2:${m.colors[1]}"><div class="container">
-  <nav class="crumbs"><a href="#/course">Courses</a> / <span>${esc(m.title)}</span></nav>
+  <a class="btn btn-sm back-btn" href="#/course">← Back to courses</a>
   <h1><span aria-hidden="true">${m.icon}</span> ${esc(m.title)}</h1>
   <p class="lead">${esc(m.blurb)}</p>
-  <p class="course-facts"><span>${m.level}</span>${m.available ? `<span>${m.lessons.length} lessons</span><span>${m.quiz.questions.length}-question quiz</span><span>About ${courseMinutes(m)} minutes</span>` : `<span>Coming soon</span>`}</p>
+  <p class="course-facts">${m.free ? "" : `<span class="pro-tag">Pro</span>`}<span>${m.level}</span>${m.available ? `<span>${m.lessons.length} lessons</span><span>${m.quiz.questions.length}-question quiz</span><span>About ${courseMinutes(m)} minutes</span>` : `<span>Coming soon</span>`}</p>
 </div></div>
 <div class="container page course-page">
   <section>
-    ${status === "soon" ? `<div class="card notice">This course isn't written yet. These are the planned lessons.</div>`
+    ${status === "soon" ? `<div class="card notice">This course isn't written yet. These are the planned lessons.${m.free ? "" : ` It will be part of the <a href="#/plans">Pro plan</a>.`}</div>`
       : status === "locked" ? `<div class="card notice">🔒 Pass the ${needs.map(link).join(" and ")} quiz to unlock this course.</div>`
       : `${progressBar(p.pct, "Course progress")}<p class="small muted">${p.count} of ${p.total} steps complete</p>`}
+    <a class="cheat-link" href="#/cheats/${m.id}"><span aria-hidden="true">🧮</span><span><strong>Cheat sheet</strong><span class="muted small">The common formulas on one page</span></span><span class="step-go">Open</span></a>
     <ol class="steps">
       ${mine.map((s, i) => {
         const st = stepStatus(s), l = s.lesson && m.lessons.find(x => x.id === s.lesson);
@@ -440,6 +625,80 @@
     <h2>Lesson map</h2>
     ${lessonMap(m)}
   </section>
+</div>`;
+  }
+
+  // Rocketry clubs, nearest first. A precise location is only kept until the page reloads.
+  let here = null;
+  function miles([lat1, lon1], [lat2, lon2]) {
+    const rad = Math.PI / 180, a = Math.sin((lat2 - lat1) * rad / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
+    return 2 * 3959 * Math.asin(Math.sqrt(a));
+  }
+
+  function clubList() {
+    const C = window.RC_CLUBS, from = here || (C.areas.find(a => a.id === state.area) || C.areas[0]).at;
+    const near = C.clubs.map(c => ({ c, d: miles(from, c.at) })).sort((p, q) => p.d - q.d);
+    return `
+  ${near[0].d > 150 ? `<div class="card notice">We don't have a club near you yet. Try the <a href="https://nar.org/localclub" target="_blank" rel="noopener">NAR club finder</a> or <a href="https://www.tripoli.org" target="_blank" rel="noopener">Tripoli</a>, which cover the whole country. These are the closest ones we list.</div>` : ""}
+  <ol class="clubs">${near.map(({ c, d }) => `
+    <li class="card club">
+      <div>
+        <h2>${esc(c.name)}</h2>
+        ${c.full ? `<p class="muted small">${esc(c.full)}</p>` : ""}
+        <p>${esc(c.about)}</p>
+        <p class="small muted">${esc(c.town)} · ${esc(c.orgs)}</p>
+      </div>
+      <div class="club-side"><strong>${d < 5 ? "Under 5 mi" : "About " + Math.round(d / 5) * 5 + " mi"}</strong><a class="btn btn-ghost btn-sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="${esc(c.name)}: ${c.link || "Website"}">${c.link || "Website"} ↗</a></div>
+    </li>`).join("")}
+  </ol>`;
+  }
+
+  function viewClubs() {
+    const C = window.RC_CLUBS;
+    return `
+<div class="container page clubs-page">
+  <h1>Rocketry clubs near you</h1>
+  <p class="lead">Clubs have the launch site, the safety officer, and people who'll help with your first flight.</p>
+  <div class="club-tools">
+    <label>Near <select id="club-area">${here ? `<option value="" selected>My location</option>` : ""}${C.areas.map(a => `<option value="${a.id}" ${!here && a.id === (state.area || C.areas[0].id) ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
+    <button class="btn btn-ghost" data-action="locate">Use my location</button>
+  </div>
+  <div id="club-list">${clubList()}</div>
+  <p class="small muted">We list ${C.clubs.length} clubs in the Northeast so far. Distances are straight lines. Check a club's site before you go, since launches move or get canceled for weather.</p>
+</div>`;
+  }
+
+  // About, contact, investors, careers, and the legal pages. The text is in pages.js.
+  function viewPage(id) {
+    const P = window.RC_PAGES, p = P[id];
+    return `
+<div class="container page info-page">
+  <h1>${esc(p.title)}</h1>
+  <p class="lead">${esc(p.lead)}</p>
+  ${p.legal ? `<nav class="info-tabs" aria-label="Legal">${Object.keys(P).filter(k => P[k].legal).map(k => `<a href="#/${k}" ${k === id ? 'aria-current="page"' : ""}>${esc(P[k].title)}</a>`).join("")}</nav>` : ""}
+  <div class="prose">${p.body}</div>
+</div>`;
+  }
+
+  function viewCheats(id) {
+    const m = moduleById(id);
+    if (!m) return viewNotFound();
+    return `
+<div class="container page cheats">
+  <nav class="crumbs"><a href="#/course">Courses</a> / <a href="#/module/${m.id}">${esc(m.title)}</a> / <span>Cheat sheet</span></nav>
+  <div class="dash-head">
+    <div><h1>${esc(m.title)} Cheat Sheet</h1><p class="muted">${m.available ? "The formulas from this course in one place." : "This course isn't written yet, but you can use its formulas now."} Units are SI unless a note says otherwise.</p></div>
+    <button class="btn btn-ghost" data-action="print">Print</button>
+  </div>
+  ${window.RC_CHEATS[m.id].map(([title, list]) => `
+  <section>
+    <h2 class="section-title left">${esc(title)}</h2>
+    <div class="formulas">${list.map(([name, tex, note]) => `<div class="formula"><h3>${esc(name)}</h3>${[].concat(tex).map(x => window.RC_MATH("$$" + x + "$$")).join("")}<p>${window.RC_MATH(note)}</p></div>`).join("")}</div>
+  </section>`).join("")}
+  <nav class="cheat-more" aria-label="Other cheat sheets">
+    <h2 class="section-title left">Other cheat sheets</h2>
+    <p>${D.modules.filter(x => x !== m).map(x => `<a href="#/cheats/${x.id}"><span aria-hidden="true">${x.icon}</span> ${esc(x.title)}</a>`).join("")}</p>
+  </nav>
 </div>`;
   }
 
@@ -460,17 +719,12 @@
     const nextLabel = nextL ? `Next: ${esc(nextL.title)}` : "Take the course quiz";
 
     return `
-<div class="container page lesson-layout">
-  <aside class="lesson-nav">
-    <a class="small muted" href="#/module/${m.id}">← Course overview</a>
-    <h4>${esc(m.title)}</h4>
-    <ol>
-      ${m.lessons.map(x => `<li class="${x.id === l.id ? "current" : ""} ${state.lessonsDone[m.id + "/" + x.id] ? "done" : ""}"><a href="#/lesson/${m.id}/${x.id}">${esc(x.title)}</a></li>`).join("")}
-      <li class="${moduleProgress(m).quizPassed ? "done" : ""}"><a href="#/quiz/${m.id}">Course quiz</a></li>
-    </ol>
-  </aside>
+<div class="container page">
   <article class="lesson">
-    <nav class="crumbs"><a href="#/course">Courses</a> / <a href="#/module/${m.id}">${esc(m.title)}</a> / <span>Lesson ${idx + 1}</span></nav>
+    <div class="lesson-top">
+      <a class="btn btn-ghost btn-sm" href="#/module/${m.id}">← Back to ${esc(m.title)}</a>
+      <a class="btn btn-ghost btn-sm" href="#/cheats/${m.id}"><span aria-hidden="true">🧮</span> Cheat sheet</a>
+    </div>
     <p class="eyebrow">Lesson ${idx + 1} of ${m.lessons.length} · about ${l.minutes} min</p>
     <h1>${esc(l.title)}</h1>
     <div class="prose">${window.RC_MATH(l.body)}</div>
@@ -478,7 +732,7 @@
       ${prev ? `<a class="btn btn-ghost" href="#/lesson/${m.id}/${prev.id}">← ${esc(prev.title)}</a>` : `<span></span>`}
       ${done
         ? `<a class="btn btn-primary" href="${nextHref}">${nextLabel} →</a>`
-        : `<button class="btn btn-primary" data-action="complete-lesson" data-mod="${m.id}" data-lesson="${l.id}" data-next="${nextHref}">Mark complete and continue →</button>`}
+        : `<button class="btn btn-primary" data-action="complete-lesson" data-mod="${m.id}" data-lesson="${l.id}">Mark complete ✓</button>`}
     </div>
     ${discussionHtml(m.id + "/" + l.id)}
   </article>
@@ -579,9 +833,9 @@
     const prevBest = state.quizBest[m.id];
     if (prevBest == null || pct > prevBest) state.quizBest[m.id] = pct;
     if (pct >= m.quiz.passPercent && (prevBest == null || prevBest < m.quiz.passPercent)) state.xp += 100;
+    if (pct < m.quiz.passPercent) state.quizFailed[m.id] = true;
+    learnedToday();
     save();
-    if (pct >= m.quiz.passPercent) award("quiz-pass");
-    if (pct === 100) award("quiz-perfect");
   }
 
   // ---------- Forum ----------
@@ -601,15 +855,54 @@
     return `<button class="vote ${on ? "on" : ""}" data-action="vote" data-key="${esc(key)}" aria-pressed="${on ? "true" : "false"}" aria-label="Upvote">▲ <span>${voteCount(key, base)}</span></button>`;
   }
 
-  function replyHtml(threadId, r, i) {
+  // Finds one of the user's own posts by its vote key: a thread id, or "threadId/index" for a reply.
+  // Returns undefined for anyone else's post, so those can't be edited.
+  function myPost(key) {
+    const thread = state.posts.find(p => p.id === key);
+    if (thread) return thread;
+    const cut = key.lastIndexOf("/"), id = key.slice(0, cut);
+    // Replies are numbered after the sample ones that come with the site.
+    const sample = (D.forum.threads.find(x => x.id === id) || {}).replies || (D.discussions[id] || {}).comments || [];
+    return (state.replies[id] || [])[key.slice(cut + 1) - sample.length];
+  }
+
+  // The inside of a post. Threads have a title; replies don't.
+  function postHtml(key, p) {
+    const name = esc(userByHandle(p.author).name);
+    return `${p.title ? `<h1>${esc(p.title)}</h1>` : ""}
+        <p class="muted small">${avatar(p.author, "sm")} ${p.title ? `<a href="#/friends">${name}</a>` : name} · ${timeAgo(p.created)}${p.edited ? " · edited" : ""}${myPost(key) ? `<button class="link-btn post-edit" data-action="edit-post">Edit</button>` : ""}</p>
+        <div class="post-body">${esc(p.body)}</div>`;
+  }
+
+  function editHtml(p) {
     return `
-    <div class="card post">
-      ${voteBtn(threadId + "/" + i, r.votes || 0)}
-      <div>
-        <p class="muted small">${avatar(r.author, "sm")} ${esc(userByHandle(r.author).name)} · ${timeAgo(r.created)}</p>
-        <div class="post-body">${esc(r.body)}</div>
-      </div>
+<form class="composer" data-form="edit-post">
+  ${p.title ? `<label>Title<input name="title" required maxlength="120" value="${esc(p.title)}"></label>
+  <label>Category<select name="category">${D.forum.categories.map(c => `<option value="${c.id}" ${c.id === p.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
+  <label>${p.title ? "Post" : "Reply"}<textarea name="body" required rows="4">\n${esc(p.body)}</textarea></label>
+  <div class="row-end"><button type="button" class="btn btn-ghost" data-action="cancel-edit">Cancel</button><button class="btn btn-primary">Save</button></div>
+</form>`;
+  }
+
+  // Redraws one post after editing, leaving the rest of the page (and any half-written reply) alone.
+  function closeEdit(card) {
+    const key = card.dataset.post;
+    card.querySelector(".post-main").innerHTML = postHtml(key, myPost(key));
+    card.querySelector(".post-edit").focus();
+  }
+
+  function replyHtml(threadId, r, i) {
+    const key = threadId + "/" + i;
+    return `
+    <div class="card post" data-post="${esc(key)}">
+      ${voteBtn(key, r.votes || 0)}
+      <div class="post-main">${postHtml(key, r)}</div>
     </div>`;
+  }
+
+  function threadCrumbs(t) {
+    const cat = D.forum.categories.find(c => c.id === t.category);
+    return `<a href="#/forum">Forum</a> / <a href="#/forum/c/${t.category}">${esc(cat ? cat.name : t.category)}</a>`;
   }
 
   // The discussion at the end of a lesson. Its id ("moduleId/lessonId") works like a thread id.
@@ -682,17 +975,12 @@
   function viewThread(id) {
     const t = allThreads().find(x => x.id === id);
     if (!t) return viewNotFound();
-    const cat = D.forum.categories.find(c => c.id === t.category);
     return `
 <div class="container page narrow">
-  <nav class="crumbs"><a href="#/forum">Forum</a> / <a href="#/forum/c/${t.category}">${esc(cat ? cat.name : t.category)}</a></nav>
-  <article class="card post op">
+  <nav class="crumbs">${threadCrumbs(t)}</nav>
+  <article class="card post op" data-post="${esc(t.id)}">
     ${voteBtn(t.id, t.votes || 0)}
-    <div>
-      <h1>${esc(t.title)}</h1>
-      <p class="muted small">${avatar(t.author, "sm")} <a href="#/friends">${esc(userByHandle(t.author).name)}</a> · ${timeAgo(t.created)}</p>
-      <div class="post-body">${esc(t.body)}</div>
-    </div>
+    <div class="post-main">${postHtml(t.id, t)}</div>
   </article>
   <h2 class="section-title left">${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}</h2>
   ${t.replies.map((r, i) => replyHtml(t.id, r, i)).join("")}
@@ -867,8 +1155,12 @@
     else if (a === "learn") html = viewDashboard();
     else if (a === "course") html = viewCourses();
     else if (a === "module") html = viewModule(b), nav = "course";
+    else if (a === "cheats") html = viewCheats(b), nav = "course";
     else if (a === "lesson") html = viewLesson(b, c), nav = "course";
     else if (a === "quiz") html = viewQuiz(b), nav = "course";
+    else if (a === "achievements") html = viewAchievements();
+    else if (a === "clubs") html = viewClubs();
+    else if (Object.prototype.hasOwnProperty.call(window.RC_PAGES, a)) html = viewPage(a);
     else if (a === "forum" && b === "t") html = viewThread(c);
     else if (a === "forum" && b === "c") html = viewForum(c);
     else if (a === "forum") html = viewForum();
@@ -883,7 +1175,7 @@
     // Set before mounting: the simulator measures the space it has.
     document.body.classList.toggle("on-sim", a === "simulator");
     document.body.classList.toggle("on-flow", a === "course" || a === "altitudes");
-    if (a === "altitudes") window.RC_ALTITUDES.mount(app);
+    if (a === "altitudes") window.RC_ALTITUDES.mount(app, { sawStation: () => award("sightseer") });
     if (a === "course") mountFlow();
     if (a !== "simulator" && document.fullscreenElement) document.exitFullscreen();
     renderUserMenu();
@@ -891,12 +1183,16 @@
       window.RC_SIM_UI.mount(app, {
         store: state.sim,
         persist: save,
+        flew,
         notify: (icon, text) => toast(`<span class="toast-icon">${icon}</span><span>${esc(text)}</span>`)
       });
     }
     document.querySelectorAll(".site-nav a").forEach(el => el.classList.toggle("active", el.dataset.nav === nav));
+    const more = document.getElementById("more-menu");
+    more.open = false;
+    more.classList.toggle("active", !!more.querySelector("a.active"));
     document.body.classList.toggle("on-landing", !a);
-    document.getElementById("nav-xp").textContent = state.xp + " XP";
+    renderChips();
     document.querySelector(".site-nav").classList.remove("open");
 
     const h1 = app.querySelector("h1");
@@ -914,8 +1210,17 @@
     // Leaving the quiz resets it, so a return visit starts fresh.
     if (!location.hash.startsWith("#/quiz/")) quiz = null;
     route();
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    enterPage();
   });
+
+  // Fades the new page in. Pages that scroll also rise a little. Full-window ones, like the simulator, stay put.
+  function enterPage() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    app.getAnimations().forEach(x => x.cancel());
+    const still = document.body.matches(".on-sim, .on-flow");
+    app.animate([{ opacity: 0, transform: still ? "none" : "translateY(14px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: "cubic-bezier(.2, .7, .3, 1)" });
+  }
 
   // ---------- Events ----------
 
@@ -923,7 +1228,7 @@
     const el = e.target.closest("[data-action]");
     // Any click outside the open course map popover closes it.
     const closed = e.target.closest(".node-pop") ? null : closeNode();
-    if (!e.target.closest("#user-menu")) document.getElementById("user-menu").open = false;
+    for (const id of ["user-menu", "more-menu"]) if (!e.target.closest("#" + id)) document.getElementById(id).open = false;
     if (!el) return;
     const act = el.dataset.action;
 
@@ -936,16 +1241,16 @@
     }
 
     if (act === "complete-lesson") {
-      const m = moduleById(el.dataset.mod);
       const key = el.dataset.mod + "/" + el.dataset.lesson;
       if (!state.lessonsDone[key]) {
         state.lessonsDone[key] = true;
         state.xp += 20;
+        const hour = new Date().getHours();
+        learnedToday();
+        if (hour >= 22 || hour < 5) award("night-launch");
         save();
-        award("first-lesson");
-        if (m.lessons.every(l => state.lessonsDone[m.id + "/" + l.id])) award("module-reader");
       }
-      location.hash = el.dataset.next;
+      location.hash = `#/module/${el.dataset.mod}`;
     }
 
     else if (act === "pick" && quiz && quiz.picked === null) {
@@ -982,6 +1287,14 @@
       count.textContent = Number(count.textContent) + (on ? 1 : -1);
     }
 
+    else if (act === "edit-post") {
+      const card = el.closest("[data-post]"), box = card.querySelector(".post-main");
+      box.innerHTML = editHtml(myPost(card.dataset.post));
+      box.querySelector("input, textarea").focus();
+    }
+
+    else if (act === "cancel-edit") closeEdit(el.closest("[data-post]"));
+
     else if (act === "new-thread") {
       const c = document.getElementById("composer");
       c.innerHTML = composerHtml();
@@ -1000,6 +1313,7 @@
       if (!state.friends.includes(h)) state.friends.push(h);
       save();
       toast(`<span class="toast-icon">🤝</span><span>You and ${esc(userByHandle(h).name)} are now friends.</span>`);
+      award("wingmate");
       rerender(true);
     }
 
@@ -1034,6 +1348,27 @@
       route();
     }
 
+    else if (act === "print") window.print();
+
+    else if (act === "locate") {
+      const sorry = () => toast(`<span class="toast-icon">📍</span><span>We couldn't get your location. Pick the closest city instead.</span>`);
+      if (!navigator.geolocation) return sorry();
+      el.disabled = true;
+      el.textContent = "Finding you…";
+      const done = pos => {
+        if (pos) here = [pos.coords.latitude, pos.coords.longitude]; else sorry();
+        if (location.hash === "#/clubs") rerender(true);
+      };
+      navigator.geolocation.getCurrentPosition(done, () => done(null), { timeout: 10000, maximumAge: 600000 });
+    }
+
+    else if (act === "discord") {
+      document.getElementById("more-menu").open = false;
+      if (D.discord) return; // it's a normal link
+      e.preventDefault();
+      toast(`<span class="toast-icon">💬</span><span>Our Discord isn't open yet. Use the <a href="#/forum">forum</a> for now.</span>`);
+    }
+
     else if (act === "menu") {
       document.querySelector(".site-nav").classList.toggle("open");
     }
@@ -1041,6 +1376,8 @@
 
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
+    const menu = document.querySelector("#more-menu[open], #user-menu[open]");
+    if (menu) { menu.open = false; menu.querySelector("summary").focus(); return; }
     const btn = closeNode();
     if (btn) btn.focus();
   });
@@ -1053,6 +1390,14 @@
     document.getElementById("suggestions").innerHTML = suggestionList(list);
   });
 
+  document.addEventListener("change", e => {
+    if (e.target.id !== "club-area" || !e.target.value) return;
+    here = null;
+    state.area = e.target.value;
+    save();
+    document.getElementById("club-list").innerHTML = clubList();
+  });
+
   document.addEventListener("submit", e => {
     const f = e.target;
     if (!f.dataset.form) return;
@@ -1060,7 +1405,10 @@
     const data = Object.fromEntries(new FormData(f));
     const now = new Date().toISOString();
 
-    if (f.dataset.form === "login") {
+    if (f.dataset.form === "contact") {
+      f.reset();
+      toast(`<span class="toast-icon">✉️</span><span>This is a demo, so your message wasn't sent.</span>`);
+    } else if (f.dataset.form === "login") {
       const email = data.email.trim();
       state.user = { email, name: (data.name || "").trim() || email.split("@")[0] };
       save();
@@ -1070,8 +1418,18 @@
       const id = "u" + Date.now();
       state.posts.unshift({ id, category: data.category, author: D.me.handle, title: data.title.trim(), body: data.body.trim(), created: now, votes: 0 });
       save();
-      award("first-post");
       location.hash = "#/forum/t/" + id;
+    } else if (f.dataset.form === "edit-post") {
+      const card = f.closest("[data-post]"), p = myPost(card.dataset.post), body = data.body.trim(), title = (data.title || "").trim();
+      if (!body || (p.title && !title)) return;
+      if (body !== p.body || (p.title && (title !== p.title || data.category !== p.category))) {
+        p.body = body;
+        if (p.title) { p.title = title; p.category = data.category; }
+        p.edited = now;
+        save();
+      }
+      closeEdit(card);
+      if (p.title) document.querySelector(".crumbs").innerHTML = threadCrumbs(p);
     } else if (f.dataset.form === "reply") {
       const id = f.dataset.thread, body = data.body.trim(), box = f.closest(".discussion");
       if (!body) return;
@@ -1083,6 +1441,8 @@
     }
   });
 
+  if (D.discord) document.querySelectorAll("[data-action=discord]").forEach(a => Object.assign(a, { href: D.discord, target: "_blank", rel: "noopener" }));
+
   document.getElementById("reset-progress").addEventListener("click", e => {
     e.preventDefault();
     state = defaultState();
@@ -1093,5 +1453,6 @@
     route();
   });
 
+  save(); // gives out anything earned before an achievement existed
   route();
 })();

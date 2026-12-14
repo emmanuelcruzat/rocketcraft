@@ -43,6 +43,15 @@
         { type: "transition", length: 60, aft: 52, material: "plastic" }
       ],
       motor: { id: "aerotech-i161w", delay: 10 }, launch: site(2.4)
+    },
+    {
+      v: 2, name: "Two-Stage",
+      parts: [
+        nose(70),
+        tube(300, 24.8, 0.35, "cardboard", [chute(250, 45), mass("Motor mount and glue", 10, 265), fins(3, 50, 35, 40, 25, 2.4, "balsa")]),
+        Object.assign(tube(90, 24.8, 0.35, "cardboard", [mass("Motor mount and glue", 5, 55), fins(3, 60, 40, 55, 35, 2.4, "balsa")]), { booster: true })
+      ],
+      motor: { id: "estes-b6", delay: 6 }, booster: { id: "estes-c6", wait: 0 }, launch: site(0.9)
     }
   ];
 
@@ -88,6 +97,9 @@
     streamer: { label: "Streamer", fields: [num("length", "Length", "mm", 100, 4000, 10), num("width", "Width", "mm", 10, 300, 1), INSIDE, DEPLOY, DEPLOY_ALT] },
     mass: { label: "Mass", fields: [{ key: "name", label: "Name", text: true }, num("mass", "Mass", "g", 0, 3000, 1), INSIDE] },
     motor: { label: "Motor", fields: [] },
+    booster: { label: "Booster motor", fields: [
+      num("wait", "Upper stage lights after", "s", 0, 5, 0.1, "Counted from booster burnout. At 0, the booster lights the upper stage directly, which only works with black-powder motors.")
+    ] },
     launch: { label: "Launch conditions", fields: [
       num("wind", "Wind speed", "m/s", 0, 15, 0.5),
       num("angle", "Rod angle into the wind", "°", 0, 30, 1),
@@ -97,6 +109,7 @@
     ] }
   };
   const partName = o => o.type === "mass" ? o.name || "Mass" : KINDS[o.type].label;
+  const titleOf = r => r.part ? partName(r.obj) : r.type === "motor" && design.booster ? "Upper stage motor" : KINDS[r.type].label;
 
   // ---------- Helpers ----------
 
@@ -107,15 +120,15 @@
   const grams = kg => kg >= 1 ? fmt(kg, 2) + " kg" : fmt(kg * 1000) + " g";
   const $ = s => root.querySelector(s);
 
-  let root, store, persist, notify;
+  let root, store, persist, notify, flew;
   let design, result;
-  let sel = null;                       // "p1" (a part), "p1.i0" (something in a tube), "motor" or "launch"
+  let sel = null;                       // "p1" (a part), "p1.i0" (something in a tube), "motor", "booster", or "launch"
   let view = "design", cam = null;      // cam: { x, y, k }, in pixels and pixels per mm
   let past = [], future = [], snapshot = "";
   let chartKeys = ["z", "vz"], speed = 5, replay = null;
 
   function mount(el, options) {
-    ({ store, persist, notify } = options);
+    ({ store, persist, notify, flew } = options);
     root = el.querySelector("#sim");
     store.saved = store.saved.map(SIM.upgrade);
     design = store.current = SIM.upgrade(store.current || clone(STARTERS[0]));
@@ -173,7 +186,7 @@
 
   // Finds the object behind a selection key.
   function resolve(key) {
-    if (key === "motor" || key === "launch") return { type: key, obj: design[key] };
+    if (key === "motor" || key === "booster" || key === "launch") return design[key] ? { type: key, obj: design[key] } : null;
     const m = /^p(\d+)(?:\.i(\d+))?$/.exec(key || "");
     const part = m && design.parts[m[1]];
     const obj = part && (m[2] === undefined ? part : part.items && part.items[m[2]]);
@@ -241,11 +254,22 @@
   function add(type) {
     const t = targetTube(), host = design.parts[t];
     let key;
-    if (type === "tube") {
+    if (type === "booster") {
+      // A short copy of the tail with bigger fins, which keep the longer, heavier rocket stable.
+      const motor = motorById(design.motor.id), last = design.parts.filter(p => p.type === "tube").pop(), d = last.diameter;
+      const L = Math.round(Math.max(motor.length + 20, d * 3)), old = last.items.find(it => it.type === "fins");
+      const set = old ? Object.assign(clone(old), { height: Math.round(old.height * 1.35), sweep: Math.round(old.sweep * 1.2), position: 0 }) : fins(3, Math.round(d * 2.2), Math.round(d * 1.4), Math.round(d * 2), Math.round(d * 1.2), 2.4, "balsa");
+      set.root = Math.min(L, Math.max(set.root, Math.round(d * 2)));
+      design.parts.push(Object.assign(tube(L, d, last.wall, last.material, [set]), { booster: true }));
+      design.booster = { id: motor.id, wait: SIM.DIRECT.includes(motor.id) ? 0 : 1 };
+      key = "booster";
+    } else if (type === "tube") {
       // New tubes go in front of the selected one, so the motor stays at the tail.
       const at = resolve(sel) && resolve(sel).part ? t : 1;
       const like = design.parts[at];
-      design.parts.splice(at, 0, tube(150, like.diameter, like.wall, like.material, []));
+      const made = tube(150, like.diameter, like.wall, like.material, []);
+      if (like.booster) { delete like.booster; made.booster = true; } // stay in the same stage
+      design.parts.splice(at, 0, made);
       key = "p" + at;
     } else if (type === "transition") {
       const next = design.parts[t + 1];
@@ -267,15 +291,28 @@
     commit(); refresh(); select(key);
   }
 
-  const tubeCount = () => design.parts.filter(p => p.type === "tube").length;
-  const removable = r => r && r.part && (r.i !== null || r.type === "transition" || (r.type === "tube" && tubeCount() > 1));
+  // The booster can lose all its tubes, but the upper stage has to keep one.
+  function removable(r) {
+    if (!r) return false;
+    if (r.type === "booster") return true;
+    if (!r.part) return false;
+    if (r.type !== "tube") return r.i !== null || r.type === "transition";
+    const k = SIM.boosterAt(design), top = k < 0 ? design.parts : design.parts.slice(0, k);
+    return (k >= 0 && r.p >= k) || top.filter(p => p.type === "tube").length > 1;
+  }
 
   function remove() {
     const r = resolve(sel);
     if (!removable(r)) return;
-    if (r.i !== null) r.part.items.splice(r.i, 1);
+    if (r.type === "booster") { design.parts.splice(SIM.boosterAt(design)); delete design.booster; }
+    else if (r.i !== null) r.part.items.splice(r.i, 1);
     else {
       design.parts.splice(r.p, 1);
+      if (r.part.booster) {
+        // The next tube back takes over as the top of the booster. With none left, there's no booster.
+        const next = design.parts.slice(r.p).find(p => p.type === "tube");
+        if (next) next.booster = true; else { design.parts.splice(r.p); delete design.booster; }
+      }
       // A transition needs a tube in front of it.
       design.parts = design.parts.filter((p, i, all) => p.type !== "transition" || all[i - 1].type === "tube");
     }
@@ -298,14 +335,16 @@
 
   function renderTree() {
     const row = (key, label, deep) => `<button data-sel="${key}" class="${deep ? "deep" : ""} ${key === sel ? "active" : ""}">${esc(label)}</button>`;
+    const k = SIM.boosterAt(design), n = design.parts.length;
+    const rows = (from, to) => design.parts.slice(from, to).map((p, j) => row("p" + (from + j), partName(p)) + (p.items || []).map((it, q) => row(`p${from + j}.i${q}`, partName(it), true)).join("")).join("");
     $("#sim-tree").innerHTML = `
       <details ${window.innerWidth > 900 ? "open" : ""}><summary>Parts</summary>
         <div class="tree-list">
-          ${design.parts.map((p, i) => row("p" + i, partName(p)) + (p.items || []).map((it, k) => row(`p${i}.i${k}`, partName(it), true)).join("")).join("")}
-          ${row("motor", "Motor")}${row("launch", "Launch conditions")}
+          ${k < 0 ? rows(0, n) + row("motor", "Motor") : `<p class="tree-stage">Upper stage</p>${rows(0, k)}${row("motor", "Motor")}<p class="tree-stage">Booster</p>${rows(k, n)}${row("booster", "Booster motor")}<p class="tree-stage">Launch</p>`}
+          ${row("launch", "Launch conditions")}
         </div>
         <p class="tree-add-label">Add a part</p>
-        <div class="tree-add">${["tube", "transition", "fins", "chute", "streamer", "mass"].map(t => `<button data-add="${t}">+ ${KINDS[t].label}</button>`).join("")}</div>
+        <div class="tree-add">${["tube", "transition", "fins", "chute", "streamer", "mass"].map(t => `<button data-add="${t}">+ ${KINDS[t].label}</button>`).join("")}${k < 0 ? `<button data-add="booster">+ Booster stage</button>` : ""}</div>
       </details>`;
   }
 
@@ -415,8 +454,14 @@
       });
     });
 
-    const m = a.motor, L = a.length * 1000, { up, down } = extent();
-    inside = `<rect ${cls("motor", "motor")} x="${X(L - m.length)}" y="${Y(-m.diameter / 2)}" width="${(m.length * k).toFixed(1)}" height="${(m.diameter * k).toFixed(1)}" rx="2" ${a.motorFits ? "" : 'data-bad="1"'}><title>Motor: ${m.maker} ${m.name}</title></rect>` + inside;
+    const { up, down } = extent(), upper = result.upper;
+    const motorRect = (key, body) => {
+      const m = body.motor;
+      return `<rect ${cls(key, "motor")} x="${X(body.length * 1000 - m.length)}" y="${Y(-m.diameter / 2)}" width="${(m.length * k).toFixed(1)}" height="${(m.diameter * k).toFixed(1)}" rx="2" ${body.motorFits ? "" : 'data-bad="1"'}><title>${KINDS[key].label}: ${m.maker} ${m.name}</title></rect>`;
+    };
+    inside = (upper ? motorRect("motor", upper) + motorRect("booster", a) : motorRect("motor", a)) + inside;
+    // Where the stages come apart
+    const joint = upper ? `<line class="sim-joint" x1="${X(upper.length * 1000)}" x2="${X(upper.length * 1000)}" y1="${Y(-up)}" y2="${Y(down)}"/>` : "";
 
     // CG is labeled above the rocket and CP below, so the labels never collide.
     const marker = (metres, kind, above) => {
@@ -427,7 +472,7 @@
     };
 
     el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Side view of the rocket. Center of gravity ${fmt(a.cg * 1000)} mm and center of pressure ${fmt(a.cp * 1000)} mm from the nose tip. Use the parts list to select parts.">
-      <g class="sim-grid">${grid}</g>${behind}${shells}${inside}${front}<g class="sim-marks">${marker(a.cg, "cg", true)}${marker(a.cp, "cp", false)}</g>${handles}</svg>`;
+      <g class="sim-grid">${grid}</g>${behind}${shells}${inside}${front}${joint}<g class="sim-marks">${marker(a.cg, "cg", true)}${marker(a.cp, "cp", false)}</g>${handles}</svg>`;
   }
 
   // ---------- Dragging on the canvas ----------
@@ -507,7 +552,7 @@
     const r = resolve(sel), at = result.a.at;
     let mid = result.a.length * 500;
     if (r.part) mid = at[r.p].x + (r.i === null ? at[r.p].length / 2 : r.type === "fins" ? at[r.p].length - r.obj.position - r.obj.root / 2 : r.obj.position);
-    else if (r.type === "motor") mid = result.a.length * 1000 - result.a.motor.length / 2;
+    else if (r.type === "motor" || r.type === "booster") { const b = r.type === "motor" && result.upper || result.a; mid = b.length * 1000 - b.motor.length / 2; }
     const bottom = cam.y + extent().down * cam.k + 40, lowest = H - pop.offsetHeight - 76;
     const x = cam.x + mid * cam.k, room = W - pop.offsetWidth - 16;
     pop.style.left = (bottom <= lowest ? clamp(x - pop.offsetWidth / 2, 16, room) : x > W / 2 ? 16 : room) + "px";
@@ -529,8 +574,8 @@
   function renderPopup() {
     const r = resolve(sel);
     $("#sim-pop").innerHTML = `
-      <div class="pop-head"><h2>${esc(r.part ? partName(r.obj) : KINDS[r.type].label)}</h2><span class="pop-tools">${removable(r) ? `<button class="btn btn-ghost btn-sm" data-do="remove">Remove part</button>` : ""}<button class="tool pop-close" data-do="close" aria-label="Close">✕</button></span></div>
-      <div class="pop-fields">${r.type === "motor" ? motorFields() : KINDS[r.type].fields.filter(f => !f.when || f.when(r.obj)).map(f => fieldHtml(f, r.obj[f.key])).join("")}</div>
+      <div class="pop-head"><h2>${esc(titleOf(r))}</h2><span class="pop-tools">${removable(r) ? `<button class="btn btn-ghost btn-sm" data-do="remove">${r.type === "booster" ? "Remove booster" : "Remove part"}</button>` : ""}<button class="tool pop-close" data-do="close" aria-label="Close">✕</button></span></div>
+      <div class="pop-fields">${r.type === "motor" || r.type === "booster" ? motorFields(r) : KINDS[r.type].fields.filter(f => !f.when || f.when(r.obj)).map(f => fieldHtml(f, r.obj[f.key])).join("")}</div>
       ${r.type === "transition" && r.p < design.parts.length - 1 ? `<p class="small muted">Joins the tubes on either side. Give them different diameters to see it taper.</p>` : ""}`;
   }
 
@@ -545,18 +590,18 @@
       </div>${f.hint ? `<p class="small muted">${f.hint}</p>` : ""}</div>`;
   }
 
-  function motorFields() {
-    const m = motorById(design.motor.id), model = SIM.motorModel(m), room = result.a.motorRoom;
+  function motorFields(r) {
+    const m = motorById(r.obj.id), model = SIM.motorModel(m), booster = r.type === "booster", room = (!booster && result.upper || result.a).motorRoom;
     const sizes = [...new Set(MOTORS.map(x => x.diameter))].sort((a, b) => a - b);
     return `<div class="field"><label for="f-id">Motor</label>
         <select id="f-id" data-key="id">${sizes.map(s => `<optgroup label="${s} mm${s > room.width ? " (too wide for this body)" : ""}">
           ${MOTORS.filter(x => x.diameter === s).map(x => `<option value="${x.id}" ${x === m ? "selected" : ""}>${x.maker} ${x.name}</option>`).join("")}</optgroup>`).join("")}</select></div>
-      ${fieldHtml(pick("delay", "Ejection delay", m.delays.map(d => [d, d + " seconds"])), design.motor.delay)}
+      ${booster ? fieldHtml(KINDS.booster.fields[0], r.obj.wait) : fieldHtml(pick("delay", "Ejection delay", m.delays.map(d => [d, d + " seconds"])), r.obj.delay)}
       <dl class="motor-specs">
         ${[["Class", m.cls], ["Total impulse", fmt(model.total, 1) + " N·s"], ["Average thrust", fmt(model.average, 1) + " N"], ["Burn time", fmt(model.burn, 2) + " s"], ["Size", `${m.diameter} × ${fmt(m.length)} mm`], ["Loaded mass", fmt(m.mass, 1) + " g"]]
           .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}
       </dl>
-      <div class="field"><button class="btn btn-ghost btn-sm" data-view="motors">Compare all motors</button><p class="small muted">Thrust data from ThrustCurve.org.</p></div>`;
+      <div class="field">${booster ? "" : `<button class="btn btn-ghost btn-sm" data-view="motors">Compare all motors</button>`}<p class="small muted">Thrust data from ThrustCurve.org.</p></div>`;
   }
 
   // Shows new values after a canvas drag, without disturbing the box being typed in.
@@ -595,7 +640,7 @@
     if (key && r) {
       if (el.tagName === "SELECT") {
         r.obj[key] = key === "count" || key === "delay" ? Number(el.value) : el.value;
-        if (key === "id") r.obj.delay = SIM.nearestDelay(motorById(el.value), r.obj.delay);
+        if (key === "id" && r.type === "motor") r.obj.delay = SIM.nearestDelay(motorById(el.value), r.obj.delay);
         update();
         if (key === "id" || key === "deploy") { renderPopup(); $("#f-" + key).focus(); }
       } else if (el.type === "number") {
@@ -696,17 +741,24 @@
   // ---------- Preflight checks ----------
 
   function checks() {
-    const { a, flight: fl, problem } = result, list = [];
+    const { a, upper, flight: fl, problem } = result, list = [], top = upper || a;
     const add = (level, title, text, fix) => list.push({ level, title, text, fix });
 
     if (problem === "fit") {
-      add("bad", "Motor doesn't fit", `The ${a.motor.name} is ${a.motor.diameter} mm wide and ${fmt(a.motor.length)} mm long. The tail has room for ${fmt(a.motorRoom.width, 1)} mm by ${fmt(a.motorRoom.length)} mm.`);
+      const b = a.motorFits ? upper : a, which = !upper ? "Motor" : b === a ? "Booster motor" : "Upper stage motor";
+      add("bad", which + " doesn't fit", `The ${b.motor.name} is ${b.motor.diameter} mm wide and ${fmt(b.motor.length)} mm long. ${!upper ? "The tail" : b === a ? "The booster" : "The upper stage"} has room for ${fmt(b.motorRoom.width, 1)} mm by ${fmt(b.motorRoom.length)} mm.`);
       return list;
     }
     if (a.margin < 0) add("bad", "Unstable", "The CG is behind the CP, so this rocket would tumble. Add nose weight or make the fins larger. No flight is predicted until it's stable.");
     else if (a.margin < 1) add("warn", "Barely stable", "Aim for a margin of 1 to 2 calibers. Add nose weight or make the fins larger.");
     else if (a.margin > 3) add("warn", "Overstable", "This rocket will turn hard into the wind. Use smaller fins or less nose weight.");
-    else add("ok", "Stable", `The margin is ${fmt(a.margin, 2)} calibers at launch and ${fmt(a.marginBurnout, 2)} at burnout.`);
+    else add("ok", "Stable", `The margin is ${fmt(a.margin, 2)} calibers at launch and ${fmt(a.marginBurnout, 2)} at ${upper ? "booster " : ""}burnout.`);
+    if (upper) {
+      if (upper.margin < 0) add("bad", "Upper stage is unstable", "Once the booster drops off, the CG is behind the CP. Add nose weight or make the upper stage's fins larger. No flight is predicted until it's stable.");
+      else if (upper.margin < 1) add("warn", "Upper stage is barely stable", `Its margin is ${fmt(upper.margin, 2)} calibers after the booster drops off. Aim for at least 1.`);
+      else if (upper.margin > 3) add("warn", "Upper stage is overstable", `Its margin is ${fmt(upper.margin, 2)} calibers after the booster drops off. Use smaller fins on the upper stage.`);
+      else add("ok", "Upper stage is stable", `Its margin is ${fmt(upper.margin, 2)} calibers after the booster drops off.`);
+    }
 
     if (problem === "thrust") add("bad", "Won't leave the rod", `The motor averages ${fmt(fl.averageThrust, 1)} N and the rocket weighs ${fmt(a.launchMass * 9.80665, 1)} N. Use a stronger motor or a lighter rocket.`);
     if (problem) return list;
@@ -716,10 +768,13 @@
     if (fl.rodSpeed < 13.4) add("warn", "Slow off the rod", `It leaves at ${fmt(fl.rodSpeed, 1)} m/s. Below about 13 m/s (30 mph) the fins may not steer well. Use a longer rod or a stronger motor.`);
     else add("ok", "Rod speed", `It leaves at ${fmt(fl.rodSpeed, 1)} m/s, fast enough for the fins to work.`);
 
-    if (!a.recovery.length) add("bad", "No recovery system", "Nothing slows this rocket down. Add a parachute or streamer.");
+    if (upper) stagingChecks(add);
+
+    if (!top.recovery.length) add("bad", "No recovery system", `Nothing slows ${upper ? "the upper stage" : "this rocket"} down. Add a parachute or streamer${upper ? " to it" : ""}.`);
+    else if (fl.dud) { /* already explained by the staging check */ }
     else {
-      const onEject = a.recovery.some(c => c.deploy === "eject");
-      const best = SIM.nearestDelay(a.motor, fl.bestDelay), fix = onEject && best !== design.motor.delay ? best : null;
+      const onEject = top.recovery.some(c => c.deploy === "eject");
+      const best = SIM.nearestDelay(top.motor, fl.bestDelay), fix = onEject && best !== design.motor.delay ? best : null;
       const first = fl.openings[0];
       if (fl.neverOpened.length) add("bad", fl.neverOpened[0] + " never opens", "The rocket lands before it deploys. Check the ejection delay or the opening altitude.", fix);
       if (first && first.deploy !== "altitude") {
@@ -735,8 +790,29 @@
     }
     if (design.launch.wind > 8.9) add("warn", "Too windy to fly", "The NAR safety code doesn't allow launches in winds above 20 mph (8.9 m/s).");
     if (fl.maxMach > 0.8) add("warn", "Near the speed of sound", `It reaches Mach ${fmt(fl.maxMach, 2)}. This simulator doesn't model the extra drag there, so the real altitude will be lower.`);
-    if (/[HI]/.test(a.motor.cls)) add("warn", "High-power motor", `You need Level 1 certification to buy and fly an ${a.motor.cls} motor.`);
+    const high = [a.motor, top.motor].find(m => /[HI]/.test(m.cls)), impulse = upper ? SIM.motorModel(a.motor).total + SIM.motorModel(top.motor).total : 0;
+    if (impulse > 640) add("warn", "High-power rocket", `The two motors add up to ${fmt(impulse)} N·s. Over 640 N·s takes Level 2 certification.`);
+    else if (high) add("warn", "High-power motor", `You need Level 1 certification to buy and fly an ${high.cls} motor.`);
     return list;
+  }
+
+  function stagingChecks(add) {
+    const { a, flight: fl } = result, wait = design.booster.wait, direct = SIM.DIRECT.includes(a.motor.id), b = fl.booster, st = fl.staging;
+    if (fl.dud) add("bad", "Upper stage never lights", "The rocket is already falling when it's time to light. Light the upper stage sooner.");
+    else if (wait === 0 && !direct) add("warn", "Booster can't light the upper stage", `The ${a.motor.name} isn't sold with zero delay, so it can't light the next motor directly. Pick a black-powder booster such as the C6, or use a flight computer and set a wait.`);
+    else if (wait === 0) add("ok", "Direct staging", `Use the zero-delay booster version, the ${a.motor.name}-0. It lights the upper stage as it burns out.`);
+    else add("warn", "Needs a flight computer", `Waiting ${fmt(wait, 1)} s after burnout takes electronics and an igniter that works in the air. Use a tilt lockout too.`);
+    if (st) {
+      if (st.tilt > 20) add("warn", "Tilted at staging", `It's ${fmt(st.tilt)}° from vertical when the upper stage lights, so it would fly far off to the side. Wait for less wind or use a stronger booster.`);
+      else if (st.speed < 13.4) add("warn", "Slow at staging", `It's only moving at ${fmt(st.speed, 1)} m/s when the upper stage lights. Below about 13 m/s the fins may not steer well.`);
+      else add("ok", "Staging", `The upper stage lights at ${fmt(st.z)} m, moving at ${fmt(st.speed)} m/s and ${fmt(st.tilt)}° from vertical.`);
+    }
+    if (!b) return;
+    // A light booster can safely tumble down. A heavy one needs its own parachute.
+    const hard = b.chute ? b.landingSpeed > 6.5 : b.landingSpeed > 12 || b.mass > 0.1;
+    const how = `The empty booster weighs ${grams(b.mass)} and ${b.chute ? "comes down under its parachute" : "tumbles down"} at ${fmt(b.landingSpeed, 1)} m/s.`;
+    if (hard) add("warn", "Booster lands hard", `${how} ${b.chute ? "Give it a bigger parachute." : "Add a parachute to it."}`);
+    else add("ok", "Booster recovery", `${how} It lands ${fmt(Math.abs(b.drift))} m from the pad.`);
   }
 
   // ---------- Flight and Motors views ----------
@@ -745,7 +821,11 @@
     stopReplay();
     const el = $("#sim-page"), y = el.scrollTop;
     el.innerHTML = `<div class="sim-inner">${view === "motors" ? motorsHtml() : flightHtml()}</div>`;
-    if (view === "flight" && !result.problem) setupFlight();
+    if (view === "flight" && !result.problem) {
+      setupFlight();
+      const build = d => JSON.stringify([d.parts, d.motor, d.booster]);
+      flew({ flight: result.flight, upper: result.upper, wind: design.launch.wind, green: checks().every(c => c.level === "ok"), own: !STARTERS.some(s => build(s) === build(design)) });
+    }
     el.scrollTop = y;
   }
 
@@ -754,14 +834,14 @@
     const good = rows.filter(r => !r.problem).sort((p, q) => p.flight.apogee - q.flight.apogee), bad = rows.filter(r => r.problem);
     const why = { fit: "doesn't fit", unstable: "unstable", thrust: "too weak" };
     return `<h1>Compare motors</h1>
-      <p class="muted">“${esc(design.name)}” on every motor that works, each with its best delay.</p>
+      <p class="muted">“${esc(design.name)}” on every motor that works${design.booster ? ` in the upper stage, with the ${esc(result.a.motor.name)} booster` : ""}, each with its best delay.</p>
       ${good.length ? `<div class="card table-wrap"><table class="table">
         <thead><tr><th>Motor</th><th>Apogee</th><th>Top speed</th><th>Rod speed</th><th>Thrust-to-weight</th><th>Stability</th><th>Opens at</th><th></th></tr></thead>
         <tbody>${good.map(r => {
           const f = r.flight, now = r.motor.id === design.motor.id && r.delay === design.motor.delay, open = f.openings[0];
           const flag = (bad, text) => bad ? `<span class="flag" title="Outside the recommended range">! ${text}</span>` : text;
           return `<tr class="${now ? "current" : ""}"><td><strong>${r.motor.maker} ${r.motor.name}-${r.delay}</strong></td><td>${fmt(f.apogee)} m</td><td>${flag(f.maxMach > 0.8, fmt(f.maxSpeed) + " m/s")}</td>
-            <td>${flag(f.rodSpeed < 13.4, fmt(f.rodSpeed) + " m/s")}</td><td>${flag(f.thrustToWeight < 5, fmt(f.thrustToWeight, 1) + ":1")}</td><td>${flag(r.a.margin < 1 || r.a.margin > 3, fmt(r.a.margin, 2) + " cal")}</td>
+            <td>${flag(f.rodSpeed < 13.4, fmt(f.rodSpeed) + " m/s")}</td><td>${flag(f.thrustToWeight < 5, fmt(f.thrustToWeight, 1) + ":1")}</td><td>${(b => flag(b.margin < 1 || b.margin > 3, fmt(b.margin, 2) + " cal"))(r.upper || r.a)}</td>
             <td>${open ? flag(open.speed > (open.deploy === "altitude" ? 35 : 15), fmt(open.speed) + " m/s") : flag(true, "never")}</td>
             <td>${now ? `<span class="pill">In use</span>` : `<button class="btn btn-ghost btn-sm" data-motor="${r.motor.id}" data-motor-delay="${r.delay}">Use</button>`}</td></tr>`;
         }).join("")}</tbody></table></div>` : `<div class="card empty">No motor works with this design yet. Check the stability and the size of the tail tube.</div>`}
@@ -783,12 +863,13 @@
     const tile = (label, value, sub) => `<div class="stat"><span class="stat-label">${label}</span><span class="stat-num">${value}</span><span class="small muted">${sub}</span></div>`;
     const slanted = design.launch.wind || design.launch.angle;
     return `<h1>Predicted flight</h1>
-      ${problem ? "" : `<div class="sim-stats">
+      ${problem ? "" : `<div class="sim-stats${fl.booster ? " six" : ""}">
         ${tile("Apogee", fmt(fl.apogee) + " m", fmt(fl.apogee * 3.28084) + " ft")}
         ${tile("Top speed", fmt(fl.maxSpeed) + " m/s", fmt(fl.maxSpeed * 2.23694) + " mph · Mach " + fmt(fl.maxMach, 2))}
         ${tile("Peak acceleration", fmt(fl.maxAccel / 9.80665, 1) + " g", "during the burn")}
         ${tile("Landing distance", fmt(Math.abs(fl.drift)) + " m", slanted ? (fl.drift >= 0 ? "downwind" : "upwind") + " of the pad" : "from the pad")}
         ${tile("Flight time", fmt(fl.time) + " s", fl.landingSpeed < 100 ? "touches down at " + fmt(fl.landingSpeed, 1) + " m/s" : "")}
+        ${fl.booster ? tile("Booster lands", fmt(Math.abs(fl.booster.drift)) + " m", "from the pad, at " + fmt(fl.booster.landingSpeed, 1) + " m/s") : ""}
       </div>`}
       <ul class="card sim-checks">${list.map(c => `<li class="${c.level}"><span class="check-icon" role="img" aria-label="${WORD[c.level]}">${ICON[c.level]}</span><div><strong>${c.title}</strong><p>${c.text}</p>
         ${c.fix ? `<button class="btn btn-ghost btn-sm" data-delay="${c.fix}">Use the ${c.fix}-second delay</button>` : ""}</div></li>`).join("")}</ul>
@@ -847,16 +928,17 @@
 
     // Side view of the flight path, with the same scale both ways.
     const box = $("#replay-view"), W = box.clientWidth, H = 380;
-    const xs = pts.map(p => p.x), x0 = Math.min(0, ...xs), x1 = Math.max(0, ...xs), top = Math.max(fl.apogee, 1);
+    const drop = fl.booster ? fl.booster.points : [], xs = pts.concat(drop).map(p => p.x), x0 = Math.min(0, ...xs), x1 = Math.max(0, ...xs), top = Math.max(fl.apogee, 1);
     const k = Math.min((H - 64) / top, (W - 60) / Math.max(x1 - x0, 1));
     const ox = W / 2 - (x0 + x1) / 2 * k, oy = H - 28;
-    const path = pts.map((p, i) => `${i ? "L" : "M"}${(ox + p.x * k).toFixed(1)} ${(oy - p.z * k).toFixed(1)}`).join("");
+    const trace = list => list.map((p, i) => `${i ? "L" : "M"}${(ox + p.x * k).toFixed(1)} ${(oy - p.z * k).toFixed(1)}`).join("");
     const bar = ticks(0, Math.max(top, 2), 3).values[1], windy = design.launch.wind > 0;
     box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Flight path seen from the side, ${fmt(fl.apogee)} meters high and ${fmt(Math.abs(fl.drift))} meters across.">
       <rect class="ground" x="0" y="${oy}" width="${W}" height="${H - oy}"/>
-      <path class="path" d="${path}"/><circle class="pad" cx="${ox}" cy="${oy}" r="4"/><text x="${ox}" y="${oy + 19}" text-anchor="middle">Pad</text>
+      ${drop.length ? `<path class="path drop" d="${trace(drop)}"/>` : ""}<path class="path" d="${trace(pts)}"/><circle class="pad" cx="${ox}" cy="${oy}" r="4"/><text x="${ox}" y="${oy + 19}" text-anchor="middle">Pad</text>
       <path class="scale" d="M16 ${oy - 10}v${-bar * k}m-4 0h8m-8 ${bar * k}h8"/><text x="26" y="${oy - 10 - bar * k / 2 + 4}">${fmt(bar)} m</text>
       ${windy ? `<text x="${W - 12}" y="20" text-anchor="end">Wind ${fmt(design.launch.wind, 1)} m/s →</text>` : ""}
+      ${drop.length ? `<g id="replay-booster"><path class="canopy" d="M-9 -15A9 7 0 0 1 9 -15ZM-9 -15L0 -3L9 -15"/><path class="rk" d="M-4 -5H4V5H-4ZM-4 0L-8 7H-4ZM4 0L8 7H4Z"/></g>` : ""}
       <g id="replay-rocket"><path class="canopy" d="M-11 -20A11 9 0 0 1 11 -20ZM-11 -20L0 -4L11 -20"/><path class="rk" d="M0 -11C4 -6 4 -2 4 8H-4C-4 -2 -4 -6 0 -11ZM-4 3L-8 10H-4ZM4 3L8 10H4Z"/></g></svg>`;
 
     function show(i, over) {
@@ -867,6 +949,16 @@
       const rocket = $("#replay-rocket");
       rocket.setAttribute("transform", `translate(${ox + p.x * k} ${oy - p.z * k - 8}) rotate(${turn})`);
       rocket.querySelector(".canopy").setAttribute("visibility", p.chute && i < pts.length - 1 ? "visible" : "hidden");
+      if (drop.length) {
+        // Until it drops off, the booster is hidden behind the rocket.
+        const j = drop.findIndex(q => q.t >= p.t), n = p.t < drop[0].t ? -1 : j < 0 ? drop.length - 1 : j, piece = $("#replay-booster");
+        piece.setAttribute("visibility", n < 0 ? "hidden" : "visible");
+        if (n >= 0) {
+          const q = drop[n], down = n === drop.length - 1, chuted = fl.booster.chute && !down && n > 0 && q.z < drop[n - 1].z;
+          piece.setAttribute("transform", `translate(${ox + q.x * k} ${oy - q.z * k - 6}) rotate(${fl.booster.chute || down ? 0 : (q.t - drop[0].t) * 200 % 360})`);
+          piece.querySelector(".canopy").setAttribute("visibility", chuted ? "visible" : "hidden");
+        }
+      }
       $("#replay-at").value = i;
       $("#replay-read").innerHTML = `<span><strong>${fmt(p.t, 1)} s</strong></span><span><strong>${fmt(p.z)} m</strong> up</span><span><strong>${fmt(p.vz, 1)} m/s</strong></span><span class="muted">${event ? event.name : "On the pad"}</span>`;
       charts.forEach(c => {

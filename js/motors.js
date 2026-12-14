@@ -1,7 +1,7 @@
 // Motor data for the simulator: specifications and measured thrust curves from
 // ThrustCurve.org. Sizes are in mm, masses in grams, curves are [seconds, newtons].
-// Booster (zero delay) and plugged versions are left out, since the simulator
-// only flies single-stage rockets that use motor ejection.
+// Booster (zero delay) and plugged versions aren't listed separately. A booster flies on the
+// regular version's curve, and sim.js lists which motors are also sold with zero delay.
 
 window.RC_MOTORS = [
   { id: "estes-a8", maker: "Estes", name: "A8", cls: "A", diameter: 18, length: 70, mass: 16.3, propellant: 3.3, delays: [3, 5],
