@@ -60,6 +60,8 @@
   const opts = o => Object.entries(o).map(([k, v]) => [k, v.name || v]);
   const num = (key, label, unit, min, max, step, hint) => ({ key, label, unit, min, max, step, hint });
   const pick = (key, label, options) => ({ key, label, options });
+  const COLOR = { key: "color", label: "Color", color: true };
+  const SWATCHES = { "#ff6b35": "Orange", "#d92d3a": "Red", "#f5c518": "Yellow", "#2f9e5b": "Green", "#2a78d6": "Blue", "#7b4fc9": "Purple", "#ffffff": "White", "#4a5366": "Dark gray" };
   const DEPLOY = pick("deploy", "Opens", opts({ eject: "With the motor's ejection charge", apogee: "At apogee (altimeter)", altitude: "At a set altitude (altimeter)" }));
   const DEPLOY_ALT = Object.assign(num("altitude", "Opening altitude", "m", 30, 500, 5, "Opens here on the way down."), { when: o => o.deploy === "altitude" });
   const INSIDE = num("position", "Distance from front of tube", "mm", 0, 2000, 1);
@@ -69,18 +71,18 @@
       pick("shape", "Shape", opts({ ogive: "Ogive", conical: "Conical", parabolic: "Parabolic" })),
       pick("material", "Material", opts(MATERIALS.nose)),
       num("length", "Length", "mm", 20, 800, 1),
-      num("weight", "Added nose weight", "g", 0, 500, 1, "More weight is more stable.")
+      num("weight", "Added nose weight", "g", 0, 500, 1, "More weight is more stable."), COLOR
     ] },
     tube: { label: "Body tube", fields: [
       num("length", "Length", "mm", 30, 2000, 1),
       num("diameter", "Outside diameter", "mm", 18, 160, 0.1),
       num("wall", "Wall thickness", "mm", 0.2, 5, 0.05),
-      pick("material", "Material", opts(MATERIALS.body))
+      pick("material", "Material", opts(MATERIALS.body)), COLOR
     ] },
     transition: { label: "Transition", fields: [
       num("length", "Length", "mm", 5, 400, 1),
       Object.assign(num("aft", "Rear diameter", "mm", 15, 160, 0.1), { when: o => design.parts[design.parts.length - 1] === o }),
-      pick("material", "Material", opts(MATERIALS.nose))
+      pick("material", "Material", opts(MATERIALS.nose)), COLOR
     ] },
     fins: { label: "Fins", fields: [
       pick("count", "Number of fins", [[3, "3"], [4, "4"], [5, "5"], [6, "6"]]),
@@ -91,10 +93,10 @@
       num("position", "Distance from back of tube", "mm", 0, 2000, 1),
       num("thickness", "Thickness", "mm", 0.8, 12, 0.1),
       pick("material", "Material", opts(MATERIALS.fins)),
-      pick("edge", "Edges", opts({ square: "Square", rounded: "Rounded", airfoil: "Airfoil" }))
+      pick("edge", "Edges", opts({ square: "Square", rounded: "Rounded", airfoil: "Airfoil" })), COLOR
     ] },
-    chute: { label: "Parachute", fields: [num("diameter", "Diameter", "mm", 100, 2500, 10), INSIDE, DEPLOY, DEPLOY_ALT] },
-    streamer: { label: "Streamer", fields: [num("length", "Length", "mm", 100, 4000, 10), num("width", "Width", "mm", 10, 300, 1), INSIDE, DEPLOY, DEPLOY_ALT] },
+    chute: { label: "Parachute", fields: [num("diameter", "Diameter", "mm", 100, 2500, 10), INSIDE, DEPLOY, DEPLOY_ALT, COLOR] },
+    streamer: { label: "Streamer", fields: [num("length", "Length", "mm", 100, 4000, 10), num("width", "Width", "mm", 10, 300, 1), INSIDE, DEPLOY, DEPLOY_ALT, COLOR] },
     mass: { label: "Mass", fields: [{ key: "name", label: "Name", text: true }, num("mass", "Mass", "g", 0, 3000, 1), INSIDE] },
     motor: { label: "Motor", fields: [] },
     booster: { label: "Booster motor", fields: [
@@ -266,7 +268,7 @@
       const L = Math.round(Math.max(motor.length + 20, d * 3)), old = last.items.find(it => it.type === "fins");
       const set = old ? Object.assign(clone(old), { height: Math.round(old.height * 1.35), sweep: Math.round(old.sweep * 1.2), position: 0 }) : fins(3, Math.round(d * 2.2), Math.round(d * 1.4), Math.round(d * 2), Math.round(d * 1.2), 2.4, "balsa");
       set.root = Math.min(L, Math.max(set.root, Math.round(d * 2)));
-      design.parts.push(Object.assign(tube(L, d, last.wall, last.material, [set]), { booster: true }));
+      design.parts.push(Object.assign(tube(L, d, last.wall, last.material, [set]), { booster: true }, last.color && { color: last.color }));
       design.booster = { id: motor.id, wait: SIM.DIRECT.includes(motor.id) ? 0 : 1 };
       key = "booster";
     } else if (type === "tube") {
@@ -274,6 +276,7 @@
       const at = resolve(sel) && resolve(sel).part ? t : 1;
       const like = design.parts[at];
       const made = tube(150, like.diameter, like.wall, like.material, []);
+      if (like.color) made.color = like.color;
       if (like.booster) { delete like.booster; made.booster = true; } // stay in the same stage
       design.parts.splice(at, 0, made);
       key = "p" + at;
@@ -425,7 +428,7 @@
     for (let i = Math.ceil(-cx / k / minor); i * minor * k + cx < W; i++) grid += `<line class="${i % 5 ? "" : "major"}" x1="${X(i * minor)}" x2="${X(i * minor)}" y1="0" y2="${H}"/>${i % 5 || i < 0 ? "" : `<text x="${Number(X(i * minor)) + 4}" y="14">${fmt(i * minor, major < 1 ? 1 : 0)}${i ? "" : " mm"}</text>`}`;
     for (let i = Math.ceil(-cy / k / minor); i * minor * k + cy < H; i++) grid += `<line class="${i % 5 ? "" : "major"}" y1="${Y(i * minor)}" y2="${Y(i * minor)}" x1="0" x2="${W}"/>`;
 
-    const at = a.at, cls = (key, c) => `data-sel="${key}" class="part ${c} ${sel === key ? "selected" : ""}"`;
+    const at = a.at, cls = (key, c) => { const r = resolve(key); return `data-sel="${key}" class="part ${c} ${sel === key ? "selected" : ""}"${r.obj.color ? ` style="fill:${SIM.colorOf(r.obj)}"` : ""}`; };
     let behind = "", shells = "", inside = "", front = "", handles = "";
     const handle = (name, x, y, label, cursor) => { handles += `<circle class="handle" data-handle="${name}" style="cursor:${cursor}" cx="${X(x)}" cy="${Y(y)}" r="7"><title>${label}</title></circle>`; };
 
@@ -587,13 +590,16 @@
     const r = resolve(sel);
     $("#sim-pop").innerHTML = `
       <div class="pop-head"><h2>${esc(titleOf(r))}</h2><span class="pop-tools">${removable(r) ? `<button class="btn btn-ghost btn-sm" data-do="remove">${r.type === "booster" ? "Remove booster" : "Remove part"}</button>` : ""}<button class="tool pop-close" data-do="close" aria-label="Close">✕</button></span></div>
-      <div class="pop-fields">${r.type === "motor" || r.type === "booster" ? motorFields(r) : KINDS[r.type].fields.filter(f => !f.when || f.when(r.obj)).map(f => fieldHtml(f, r.obj[f.key])).join("")}</div>
+      <div class="pop-fields">${r.type === "motor" || r.type === "booster" ? motorFields(r) : KINDS[r.type].fields.filter(f => !f.when || f.when(r.obj)).map(f => fieldHtml(f, f.color ? SIM.colorOf(r.obj) : r.obj[f.key])).join("")}</div>
       ${r.type === "transition" && r.p < design.parts.length - 1 ? `<p class="small muted">Joins the tubes on either side. Give them different diameters to see it taper.</p>` : ""}`;
   }
 
   function fieldHtml(f, v) {
     const id = "f-" + f.key;
     if (f.options) return `<div class="field"><label for="${id}">${f.label}</label><select id="${id}" data-key="${f.key}">${f.options.map(([k, n]) => `<option value="${k}" ${String(k) === String(v) ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
+    if (f.color) return `<div class="field"><label for="${id}">${f.label}</label><div class="swatches">
+      ${Object.entries(SWATCHES).map(([c, name]) => `<button data-color="${c}" style="background:${c}" title="${name}" aria-label="${name}" aria-pressed="${c === v}"></button>`).join("")}
+      <input type="color" id="${id}" data-key="color" value="${v}" title="Pick any color"></div></div>`;
     if (f.text) return `<div class="field"><label for="${id}">${f.label}</label><input id="${id}" data-key="${f.key}" maxlength="40" value="${esc(v)}"></div>`;
     return `<div class="field"><label for="${id}">${f.label}</label>
       <div class="field-row">
@@ -620,6 +626,7 @@
   function syncPopup() {
     const r = resolve(sel);
     if (!r || $("#sim-pop").hidden) return;
+    root.querySelectorAll("#sim-pop [data-color]").forEach(b => b.setAttribute("aria-pressed", b.dataset.color === SIM.colorOf(r.obj)));
     root.querySelectorAll("#sim-pop [data-key]").forEach(el => { if (el !== document.activeElement && r.obj[el.dataset.key] !== undefined) el.value = r.obj[el.dataset.key]; });
   }
 
@@ -704,6 +711,7 @@
     else if (ds.view) setView(ds.view);
     else if (ds.sel) select(ds.sel);
     else if (ds.add) add(ds.add);
+    else if (ds.color) { resolve(sel).obj.color = ds.color; update(); commit(); }
     else if (ds.delay) { design.motor.delay = Number(ds.delay); update(); commit(); }
     else if (ds.motor) {
       design.motor = { id: ds.motor, delay: Number(ds.motorDelay) };
@@ -733,7 +741,8 @@
     if (result.problem && result.problem !== "thrust") return notify("🛑", `Can't launch yet. ${bad.title}. ${bad.text}`);
     closePopup();
     setView("launch");
-    const build = d => JSON.stringify([d.parts, d.motor, d.booster]);
+    // A repainted starter is still a starter.
+    const build = d => JSON.stringify([d.parts, d.motor, d.booster], (k, v) => k === "color" ? undefined : v);
     launch = window.RC_LAUNCH.start($("#sim-launch"), {
       design, result,
       notes: list.filter(c => c.level !== "ok").map(c => c.title.toLowerCase()),

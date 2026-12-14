@@ -17,6 +17,12 @@
   // The same "random" number for the same input, so scenery and smoke stay put when time runs backward.
   const rand = (a, b) => { const v = Math.sin(a * 127.1 + (b || 0) * 311.7) * 43758.5453; return v - Math.floor(v); };
 
+  // Moves a "#rrggbb" color toward white (by > 0) or navy (by < 0).
+  function shade(color, by) {
+    const to = by > 0 ? [255, 255, 255] : [40, 58, 100];
+    return `rgb(${[1, 3, 5].map((n, i) => Math.round(mix(parseInt(color.slice(n, n + 2), 16), to[i], Math.abs(by)))).join()})`;
+  }
+
   // Position in a list of points at time t, blending between the two nearest.
   function between(pts, t) {
     let lo = 0, hi = pts.length - 1;
@@ -56,9 +62,9 @@
     const openTimes = fl.events.filter(e => / opens$/.test(e.name)).map(e => e.t), spare = top.recovery.slice();
     const opened = (fl.openings || []).map((o, n) => {
       const c = spare.splice(spare.findIndex(r => r.label === o.label && r.deploy === o.deploy), 1)[0];
-      return { t: openTimes[n], streamer: c.label === "Streamer", size: Math.sqrt(c.cda / 0.8 * 4 / Math.PI) };
+      return { t: openTimes[n], streamer: c.label === "Streamer", color: SIM.colorOf(c), size: Math.sqrt(c.cda / 0.8 * 4 / Math.PI) };
     });
-    const drops = drop ? stack.recovery.slice(top.recovery.length).map(c => ({ size: Math.sqrt(c.cda / 0.8 * 4 / Math.PI), streamer: c.label === "Streamer" })) : [];
+    const drops = drop ? stack.recovery.slice(top.recovery.length).map(c => ({ size: Math.sqrt(c.cda / 0.8 * 4 / Math.PI), streamer: c.label === "Streamer", color: SIM.colorOf(c) })) : [];
     const dropPeak = drop ? drop.reduce((a, p) => p.z > a.z ? p : a).t : 0;
 
     // Smoke puffs left behind while a motor burns, evenly spread along the path.
@@ -271,7 +277,7 @@
       const Y = mm => (mm / 1000 - mid) * S, X = mm => mm / 1000 * S, line = Math.max(0.6, S * 0.0015);
       g.lineWidth = line; g.strokeStyle = "#0f1b33"; g.lineJoin = "round";
       const paint = color => { g.fillStyle = color; g.fill(); g.stroke(); }, behind = [], front = [];
-      const tubeColor = w => { const v = g.createLinearGradient(-X(w), 0, X(w), 0); v.addColorStop(0, "#c4cddf"); v.addColorStop(0.4, "#fff"); v.addColorStop(1, "#aab6cf"); return v; };
+      const tubeColor = (w, c) => { const v = g.createLinearGradient(-X(w), 0, X(w), 0); v.addColorStop(0, shade(c, -0.26)); v.addColorStop(0.4, shade(c, 0.12)); v.addColorStop(1, shade(c, -0.38)); return v; };
       parts.forEach((p, i) => (p.items || []).forEach(it => {
         if (it.type !== "fins") return;
         const x0 = at[i].x - from + p.length - it.position - it.root, R = p.diameter / 2;
@@ -279,16 +285,16 @@
           const q = Math.PI / 2 + n * 2 * Math.PI / it.count, s = Math.sin(q);
           (Math.cos(q) > 0.01 ? front : behind).push(() => {
             g.beginPath(); g.moveTo(X(R * s), Y(x0)); g.lineTo(X((R + it.height) * s), Y(x0 + it.sweep)); g.lineTo(X((R + it.height) * s), Y(x0 + it.sweep + it.tip)); g.lineTo(X(R * s), Y(x0 + it.root)); g.closePath();
-            paint("#ff6b35");
+            paint(SIM.colorOf(it));
           });
         }
       }));
       behind.forEach(fn => fn());
       parts.forEach((p, i) => {
         const a = at[i], y = a.x - from;
-        if (p.type === "nose") { if (!skipNose) { nosePath(p, a, X, v => Y(y + v)); paint("#ff6b35"); } return; }
+        if (p.type === "nose") { if (!skipNose) { nosePath(p, a, X, v => Y(y + v)); paint(SIM.colorOf(p)); } return; }
         g.beginPath(); g.moveTo(X(-a.fore), Y(y)); g.lineTo(X(a.fore), Y(y)); g.lineTo(X(a.aft), Y(y + a.length)); g.lineTo(X(-a.aft), Y(y + a.length)); g.closePath();
-        paint(p.type === "tube" ? tubeColor(a.fore) : "#ff6b35");
+        paint(p.type === "tube" ? tubeColor(a.fore, SIM.colorOf(p)) : SIM.colorOf(p));
       });
       front.forEach(fn => fn());
     }
@@ -313,7 +319,7 @@
         g.strokeStyle = "rgba(20,33,61,.7)"; g.lineWidth = 1;
         if (o.streamer) {
           const long = L * 0.9 * u * (1 - fallen);
-          g.strokeStyle = "#ff6b35"; g.lineWidth = Math.max(2, L * 0.04); g.beginPath(); g.moveTo(x, y);
+          g.strokeStyle = o.color; g.lineWidth = Math.max(2, L * 0.04); g.beginPath(); g.moveTo(x, y);
           for (let i = 1; i <= 16; i++) g.lineTo(x + Math.sin(i * 0.8 - t * 14) * L * 0.035 * Math.min(1, i / 4) + sway * long * i / 32, y - long * i / 16);
           g.stroke();
           return;
@@ -321,7 +327,7 @@
         const reach = (r * 2.3 + L * 0.12) * (1 - fallen), cx = mix(x + Math.sin(sway) * reach, x + r * 1.6, fallen), cy = mix(y - Math.cos(sway) * reach, ground, fallen), high = r * mix(0.85, 0.16, fallen);
         g.beginPath(); for (const e of [-1, -0.4, 0.4, 1]) { g.moveTo(x, y); g.lineTo(cx + e * r, cy); } g.stroke();
         for (let i = 0; i < 6; i++) {
-          g.fillStyle = i % 2 ? "#fff" : "#ff6b35"; g.beginPath();
+          g.fillStyle = i % 2 ? (o.color === "#ffffff" ? "#cfd8ea" : "#fff") : o.color; g.beginPath();
           const a = -Math.cos(Math.PI * i / 6) * r, b = -Math.cos(Math.PI * (i + 1) / 6) * r;
           g.moveTo(cx, cy - high); g.quadraticCurveTo(cx + a * 0.95, cy - high * 0.95, cx + a, cy); g.lineTo(cx + b, cy); g.quadraticCurveTo(cx + b * 0.95, cy - high * 0.95, cx, cy - high); g.fill();
         }
@@ -365,7 +371,7 @@
         const u = ease(clamp((t - r.out[0].t) / 0.6, 0, 1)), L = r.body.length * S, nx = hx + L * 0.2 * u, ny = Math.min(hy + L * 0.12 * u, f.ground - stack.dia / 2 * S);
         g.strokeStyle = "rgba(20,33,61,.7)"; g.lineWidth = 1; g.beginPath(); g.moveTo(hx, hy); g.quadraticCurveTo(mix(hx, nx, 0.5), hy - L * 0.06, nx, ny); g.stroke();
         g.save(); g.translate(nx, ny); g.rotate(mix(r.angle, mix(165, 90, r.fallen) * DEG, u));
-        nosePath(design.parts[0], r.body.at[0], mm => mm / 1000 * S, v => (v / 1000 - nose) * S); g.fillStyle = "#ff6b35"; g.strokeStyle = "#0f1b33"; g.fill(); g.stroke(); g.restore();
+        nosePath(design.parts[0], r.body.at[0], mm => mm / 1000 * S, v => (v / 1000 - nose) * S); g.fillStyle = SIM.colorOf(design.parts[0]); g.strokeStyle = "#0f1b33"; g.fill(); g.stroke(); g.restore();
       }
       g.save();
       g.translate(x, y); g.rotate(r.angle);

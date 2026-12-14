@@ -157,11 +157,11 @@
           if (it.type === "chute") {
             const area = circle(mm(it.diameter) / 2);
             mass = area * FABRIC; label = "Parachute";
-            recovery.push({ label, deploy: it.deploy, altitude: it.altitude, cda: CHUTE_CD * area });
+            recovery.push({ label, deploy: it.deploy, altitude: it.altitude, color: it.color, cda: CHUTE_CD * area });
           } else if (it.type === "streamer") {
             const len = mm(it.length), area = len * mm(it.width);
             mass = area * FABRIC; label = "Streamer";
-            recovery.push({ label, deploy: it.deploy, altitude: it.altitude, cda: 0.034 * (FABRIC + 0.025) / 0.105 * (len + 1) / len * area });
+            recovery.push({ label, deploy: it.deploy, altitude: it.altitude, color: it.color, cda: 0.034 * (FABRIC + 0.025) / 0.105 * (len + 1) / len * area });
           }
           addMass(label, mass, x + mm(it.position));
         }
@@ -436,5 +436,9 @@
     };
   }
 
-  window.RC_SIM = { simulate, analyze, stages, boosterAt, DIRECT, layout, fly, compareMotors, nearestDelay, upgrade, noseRadius, motorModel, motorById, MATERIALS };
+  // Parts can have a "color", like "#2a78d6". Without one they use the standard colors.
+  const COLORS = { tube: "#ffffff" };
+  const colorOf = p => /^#[0-9a-f]{6}$/i.test(p.color || "") ? p.color.toLowerCase() : COLORS[p.type] || "#ff6b35";
+
+  window.RC_SIM = { colorOf, simulate, analyze, stages, boosterAt, DIRECT, layout, fly, compareMotors, nearestDelay, upgrade, noseRadius, motorModel, motorById, MATERIALS };
 })();

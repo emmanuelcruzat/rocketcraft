@@ -1,11 +1,68 @@
-// The company pages: #/about, #/contact, #/investors, #/careers, #/terms, #/privacy and #/safety.
+// The certifications guide (#/certifications) and the company pages: #/about, #/contact, #/investors, #/careers, #/terms, #/privacy and #/safety.
 // This is prototype copy. Nothing here should claim customers, funding, or staff that don't exist.
 
 (function () {
   "use strict";
   const draft = `<div class="card notice">Draft for a class prototype. A lawyer hasn't reviewed it, and it isn't a binding agreement.</div>`;
 
+  const out = (url, text) => `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
+  const level = (n, motors, impulse, intro, steps) => `
+<section class="card cert">
+  <div class="cert-badge" aria-hidden="true">L${n}</div>
+  <div>
+    <h2>Level ${n}</h2>
+    <p class="cert-motors"><strong>${motors}</strong> · ${impulse}</p>
+    <p>${intro}</p>
+    <ul>${steps.map(s => `<li>${s}</li>`).join("")}</ul>
+  </div>
+</section>`;
+
   window.RC_PAGES = {
+    // Checked in December 2026 against search results from nar.org and tripoli.org. Recheck before relying on it.
+    certifications: {
+      title: "Certifications", lead: "In the US, you need to be certified to buy and fly high-power rocket motors. There are three levels, and you earn them in order.",
+      body: `
+<h2>Do you need one?</h2>
+<p>Not for most model rockets. You need at least Level 1 if any of these is true of your motor:</p>
+<ul>
+  <li>Its total impulse is over 160 N·s, which means class H or above.</li>
+  <li>Its average thrust is over 80 N. This includes some F and G motors.</li>
+  <li>It holds more than 125 g of propellant.</li>
+</ul>
+<p>Two organizations certify flyers: the ${out("https://www.nar.org/HPRCertification", "National Association of Rocketry (NAR)")} and the ${out("https://www.tripoli.org/Certification", "Tripoli Rocketry Association")}. You have to be a member of the one that certifies you.</p>
+
+${level(1, "H and I motors", "160 to 640 N·s", "Build a rocket yourself, fly it on an H or I motor, and get it back in good shape.", [
+  "Be at least 18.",
+  "Pass the flight in person, in front of certified members. Video doesn't count.",
+  "Recover the rocket in a condition to fly again without repairs.",
+  "There's no written exam in NAR's adult Level 1 steps."])}
+${level(2, "J, K, and L motors", "640 to 5,120 N·s", "Pass an exam, then make a successful flight on a J, K, or L motor.", [
+  "Hold Level 1 first.",
+  "Pass the exam before your flight. It covers regulations, safety, and technical topics.",
+  "Tripoli's exam is online, in two parts, and you need 90% on each."])}
+${level(3, "M, N, and O motors", "over 5,120 N·s", "Design, document, and fly a large rocket while experienced members review your work.", [
+  "Hold Level 2 first. NAR also asks for a log of at least three Level 2 flights.",
+  "Have your design reviewed before you build. At Tripoli, two Technical Advisory Panel members must approve it. NAR reviews go through its Level 3 committee.",
+  "Tripoli requires two fully independent electronic recovery systems, in case one fails."])}
+
+<h2>If you're under 18</h2>
+<ul>
+  <li><strong>${out("https://nar.org/JuniorHPRParticipationProgramProcedures", "NAR Junior Level 1")}</strong> is for ages 14 to 17. You pass an online exam and fly an H or I motor. An adult has to handle and install the motor.</li>
+  <li><strong>${out("https://www.tripoli.org/TMP", "Tripoli Mentoring Program")}</strong> is for ages 12 to 17. You pass an online exam, then fly with a Senior member who is responsible for the flight. A parent or guardian has to agree in writing.</li>
+</ul>
+
+<h2>What certification doesn't cover</h2>
+<p>Being certified isn't permission to launch anywhere. Larger flights also need FAA authorization, and state and local rules still apply. Clubs usually arrange this for their launches, which is one more reason to fly with one.</p>
+
+<h2>How to get started</h2>
+<ol>
+  <li>Learn the basics in <a href="#/module/fundamentals">Rocketry Fundamentals</a>.</li>
+  <li>Find a <a href="#/clubs">club near you</a> and watch a launch.</li>
+  <li>Join NAR or Tripoli, and ask the club who can certify you.</li>
+  <li>Try your design in the <a href="#/simulator">simulator</a>. The <strong>Level 1 Trainer</strong> starter is a good place to begin.</li>
+</ol>
+<div class="card notice">Rules, exams, and fees change. Check the current steps with ${out("https://www.nar.org/HPRCertification", "NAR")} or ${out("https://www.tripoli.org/Certification", "Tripoli")} before you buy a motor or start building. RocketCraft doesn't certify anyone.</div>`
+    },
     about: {
       title: "About us", lead: "RocketCraft teaches people to design, simulate, and safely fly their own rockets.",
       body: `

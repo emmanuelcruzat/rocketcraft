@@ -421,6 +421,10 @@ a.card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(20, 33, 6
 .field > label { display: block; font-size: .875rem; font-weight: 600; margin-bottom: .15rem; }
 .field > select, .field > input { width: 100%; }
 .field p { margin: .15rem 0 0; }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.swatches button { width: 28px; height: 28px; padding: 0; border: 1px solid #8fa0c0; border-radius: 50%; cursor: pointer; }
+.swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--navy); }
+#sim .swatches input { width: 40px; height: 30px; margin-left: .25rem; padding: 2px; cursor: pointer; }
 .field-row { display: flex; align-items: center; gap: .6rem; }
 .field-row input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent-ink); }
 .field-num { display: flex; align-items: center; gap: .3rem; font-size: .85rem; color: var(--ink-2); }
@@ -827,6 +831,13 @@ details .table-wrap { margin: 1rem 0; }
 
 /* Clubs */
 .info-page { max-width: 860px; }
+.cert { display: flex; gap: 1.2rem; margin: 1rem 0; }
+.cert-badge { flex: none; display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 1.25rem; font-weight: 800; }
+.cert h2 { margin: 0; }
+.cert p { margin: .3rem 0 .6rem; }
+.cert .cert-motors { margin-top: 0; color: var(--ink-2); }
+.cert ul { margin: 0; }
+@media (max-width: 520px) { .cert { flex-direction: column; gap: .7rem; } }
 /* The map fills the window, with the club list floating over its right side. */
 .clubs-page { position: relative; height: 100%; }
 .club-panel { position: absolute; top: 16px; right: 16px; bottom: 16px; width: 420px; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 1.25rem; border-radius: var(--radius); background: #fff; box-shadow: 0 10px 30px rgba(20, 33, 61, .25); }
