@@ -301,7 +301,7 @@ a.card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(20, 33, 6
 .sim-art { font-size: 4rem; margin-bottom: 1rem; }
 
 /* Toast */
-.toast { position: fixed; bottom: 1.5rem; left: 50%; transform: translate(-50%, 150%); opacity: 0; visibility: hidden; background: var(--navy); color: #fff; padding: .9rem 1.25rem; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); display: flex; gap: .8rem; align-items: center; transition: transform .3s, opacity .3s, visibility .3s; z-index: 50; max-width: calc(100% - 2rem); }
+.toast { width: max-content; max-width: calc(100vw - 2rem); position: fixed; bottom: 1.5rem; left: 50%; transform: translate(-50%, 150%); opacity: 0; visibility: hidden; background: var(--navy); color: #fff; padding: .9rem 1.25rem; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); display: flex; gap: .8rem; align-items: center; transition: transform .3s, opacity .3s, visibility .3s; z-index: 50; max-width: calc(100% - 2rem); }
 .toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
 .toast-icon { font-size: 1.6rem; }
 
@@ -722,17 +722,42 @@ details .table-wrap { margin: 1rem 0; }
 }
 
 /* Clubs */
-.clubs-page, .info-page { max-width: 860px; }
-.club-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin: 1.5rem 0; }
+.info-page { max-width: 860px; }
+/* The map fills the window, with the club list floating over its right side. */
+.clubs-page { position: relative; height: 100%; }
+.club-panel { position: absolute; top: 16px; right: 16px; bottom: 16px; width: 420px; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 1.25rem; border-radius: var(--radius); background: #fff; box-shadow: 0 10px 30px rgba(20, 33, 61, .25); }
+.club-panel h1 { margin: 0 0 .4rem; font-size: 1.5rem; }
+.club-panel > p { margin: 0 0 .8rem; }
+@media (max-width: 820px) {
+  .clubs-page { display: flex; flex-direction: column; }
+  .club-panel { position: static; flex: 1 1 0; width: auto; border-radius: 0; box-shadow: none; }
+}
+.club-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 1rem 0; }
+.club-tools .btn { padding: .55rem .7rem; font-size: .92rem; }
 .club-tools label { font-weight: 600; }
-.club-tools select { margin-left: .4rem; padding: .6rem .8rem; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; color: inherit; font: inherit; }
-.clubs { display: grid; gap: .9rem; margin: 0 0 1.5rem; padding: 0; list-style: none; }
-.club { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem 1.5rem; }
-.club > :first-child { flex: 1 1 300px; }
+.club-tools select { margin-left: .4rem; padding: .55rem .5rem; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; color: inherit; font: inherit; }
+.clubs { margin: 0 0 1rem; padding: 0; list-style: none; }
+.club { display: flex; flex-wrap: wrap; gap: .6rem .75rem; margin: 0 -.6rem; padding: 1rem .6rem; border-top: 1px solid var(--line); }
+.club.picked { border-radius: 10px; background: #fff3ee; }
+.club h2 button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.club h2 button:hover { text-decoration: underline; }
+.club-text { flex: 1 1 0; min-width: 0; }
+.pin-dot { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid #fff; border-radius: 50%; background: var(--accent-ink); color: #fff; font-size: .78rem; font-weight: 700; line-height: 1; }
+/* "isolation" keeps Leaflet's layers under the navbar and its menus. */
+#club-map { isolation: isolate; height: 100%; font: inherit; }
+.map-pin .pin-dot { width: 28px; height: 28px; box-shadow: 0 2px 6px rgba(20, 33, 61, .45); }
+.map-pin:hover .pin-dot, .map-pin:focus-visible .pin-dot { background: var(--navy); }
+.leaflet-popup-content { font-size: .9rem; line-height: 1.4; }
+.leaflet-popup-content strong { font-size: 1rem; }
+.leaflet-popup-content p { margin: .15rem 0 .6rem; }
+.leaflet-container a.btn { color: var(--ink); }
+.map-dot { flex: none; width: 14px; height: 14px; border: 3px solid #fff; border-radius: 50%; background: #2a78d6; box-shadow: 0 0 0 1px #2a78d6; }
+@media (max-width: 820px) { #club-map { flex: none; height: 42%; } }
+.map-key { display: flex; align-items: center; gap: .55rem; margin: .7rem 0 1.25rem; }
+
 .club h2 { margin: 0; font-size: 1.15rem; }
 .club p { margin: .2rem 0 0; }
-.club-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: .6rem; }
-@media (max-width: 640px) { .club-side { flex: 1 1 100%; flex-direction: row; align-items: center; } }
+.club-side { display: flex; flex: 1 1 100%; align-items: center; justify-content: space-between; gap: .6rem; padding-left: calc(26px + .75rem); }
 
 /* Company and legal pages */
 .info-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.25rem 0; }

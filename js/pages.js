@@ -75,7 +75,9 @@
 <h2>What's saved</h2>
 <p>Your demo name and email, progress, streak, rocket designs, posts, and votes are saved in this browser. We don't have a server, so none of it is sent to us.</p>
 <h2>Your location</h2>
-<p>If you choose "Use my location" on the <a href="#/clubs">clubs page</a>, your browser uses it to sort the list. RocketCraft doesn't save it or send it anywhere.</p>
+<p>If you choose "Use my location" on the <a href="#/clubs">clubs page</a>, your browser uses it to sort the list. RocketCraft doesn't save it.</p>
+<h2>Maps</h2>
+<p>Images on the club map come from the <a href="https://www.usgs.gov" target="_blank" rel="noopener">US Geological Survey</a>. Its servers see your IP address and which area of the map you're looking at. With "Use my location", that's the area around you.</p>
 <h2>Tracking</h2>
 <p>There are no ads, analytics, or tracking cookies.</p>
 <h2>Links to other sites</h2>

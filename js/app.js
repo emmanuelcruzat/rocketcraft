@@ -635,20 +635,75 @@
     return 2 * 3959 * Math.asin(Math.sqrt(a));
   }
 
-  function clubList() {
+  // Clubs sorted by distance from the chosen place.
+  function nearClubs() {
     const C = window.RC_CLUBS, from = here || (C.areas.find(a => a.id === state.area) || C.areas[0]).at;
-    const near = C.clubs.map(c => ({ c, d: miles(from, c.at) })).sort((p, q) => p.d - q.d);
+    return { from, near: C.clubs.map(c => ({ c, d: miles(from, c.at) })).sort((p, q) => p.d - q.d) };
+  }
+  const distance = d => d < 5 ? "Under 5 mi" : "About " + Math.round(d / 5) * 5 + " mi";
+  const clubLink = c => `<a class="btn btn-ghost btn-sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="${esc(c.name)}: ${c.link || "Website"}">${c.link || "Website"} ↗</a>`;
+
+  // The map (Leaflet, with US Geological Survey images, which also work when the site is opened as a file). Pins are numbered to match the list.
+  let clubMap = null, clubPins = null, clubMarks = [];
+  // How much of the map the panel covers. On small screens it sits below the map instead.
+  const panelCover = () => innerWidth > 820 ? document.querySelector(".club-panel").offsetWidth + 16 : 0;
+  function mountClubs() {
+    const L = window.L, box = document.getElementById("club-map");
+    clubMap = L.map(box);
+    clubMap.attributionControl.setPosition("bottomleft"); // the panel covers the right side
+    clubMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+    L.tileLayer("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 16, attribution: 'Map: <a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS The National Map</a>'
+    }).on("tileerror", () => { document.getElementById("map-error").hidden = false; }).addTo(clubMap);
+    clubPins = L.layerGroup().addTo(clubMap);
+    drawPins();
+  }
+
+  // Leaflet 1.9 doesn't cancel a zoom that's waiting or running when its map is removed, which then throws an error.
+  function closeClubs() {
+    if (!clubMap) return;
+    clearTimeout(clubMap.scrollWheelZoom._timer);
+    clubMap._animatingZoom = false;
+    clubMap.remove();
+    clubMap = null;
+  }
+
+  function drawPins() {
+    const L = window.L, { from, near } = nearClubs();
+    clubMap.closePopup();
+    clubPins.clearLayers();
+    // Show the chosen place and the closest few clubs, or every club when they're all far away.
+    const close = near[0].d > 150 ? near.map(n => n.c.at) : near.slice(0, 5).map(n => n.c.at).concat([from]);
+    clubMap.fitBounds(close, { paddingTopLeft: [60, 40], paddingBottomRight: [panelCover() + 40, 40], maxZoom: 11, animate: false });
+    clubMarks = near.map(({ c, d }, i) => {
+      const pin = L.marker(c.at, {
+        icon: L.divIcon({ className: "map-pin", html: `<span class="pin-dot">${i + 1}</span>`, iconSize: [28, 28] }),
+        title: c.name, zIndexOffset: (near.length - i) * 100, riseOnHover: true
+      }).bindPopup(`<strong>${esc(c.name)}</strong><p>${esc(c.town)} · ${distance(d)}</p>${clubLink(c)}`, { autoPanPaddingTopLeft: [60, 20], autoPanPaddingBottomRight: [panelCover() + 20, 20] }).addTo(clubPins);
+      // Opening a pin also finds its club in the panel.
+      const card = () => document.querySelectorAll(".club")[i];
+      pin.on("popupopen", () => { card().classList.add("picked"); card().scrollIntoView({ block: "nearest" }); });
+      pin.on("popupclose", () => { if (card()) card().classList.remove("picked"); });
+      pin.getElement().setAttribute("aria-label", `${i + 1}. ${c.name}, ${c.town}`);
+      return pin;
+    });
+    L.circleMarker(from, { radius: 8, weight: 3, color: "#fff", fillColor: "#2a78d6", fillOpacity: 1, interactive: false, className: "map-me" }).addTo(clubPins);
+  }
+
+  function clubList() {
+    const { near } = nearClubs();
     return `
   ${near[0].d > 150 ? `<div class="card notice">We don't have a club near you yet. Try the <a href="https://nar.org/localclub" target="_blank" rel="noopener">NAR club finder</a> or <a href="https://www.tripoli.org" target="_blank" rel="noopener">Tripoli</a>, which cover the whole country. These are the closest ones we list.</div>` : ""}
-  <ol class="clubs">${near.map(({ c, d }) => `
-    <li class="card club">
-      <div>
-        <h2>${esc(c.name)}</h2>
+  <ol class="clubs">${near.map(({ c, d }, i) => `
+    <li class="club">
+      <span class="pin-dot" aria-hidden="true">${i + 1}</span>
+      <div class="club-text">
+        <h2><button data-action="show-club" data-club="${i}" title="Show on the map">${esc(c.name)}</button></h2>
         ${c.full ? `<p class="muted small">${esc(c.full)}</p>` : ""}
         <p>${esc(c.about)}</p>
         <p class="small muted">${esc(c.town)} · ${esc(c.orgs)}</p>
       </div>
-      <div class="club-side"><strong>${d < 5 ? "Under 5 mi" : "About " + Math.round(d / 5) * 5 + " mi"}</strong><a class="btn btn-ghost btn-sm" href="${esc(c.url)}" target="_blank" rel="noopener" aria-label="${esc(c.name)}: ${c.link || "Website"}">${c.link || "Website"} ↗</a></div>
+      <div class="club-side"><strong>${distance(d)}</strong>${clubLink(c)}</div>
     </li>`).join("")}
   </ol>`;
   }
@@ -656,15 +711,20 @@
   function viewClubs() {
     const C = window.RC_CLUBS;
     return `
-<div class="container page clubs-page">
+<div class="clubs-page">
+  <div id="club-map" role="region" aria-label="Map of clubs"></div>
+  <section class="club-panel" aria-label="Club list" tabindex="0">
   <h1>Rocketry clubs near you</h1>
-  <p class="lead">Clubs have the launch site, the safety officer, and people who'll help with your first flight.</p>
+  <p class="muted">Clubs have the launch site, the safety officer, and people who'll help with your first flight.</p>
   <div class="club-tools">
     <label>Near <select id="club-area">${here ? `<option value="" selected>My location</option>` : ""}${C.areas.map(a => `<option value="${a.id}" ${!here && a.id === (state.area || C.areas[0].id) ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
     <button class="btn btn-ghost" data-action="locate">Use my location</button>
   </div>
+  <p class="small muted map-key"><span class="map-dot" aria-hidden="true"></span><span>${here ? "You" : "Your area"}. Numbers match the list below, and pins are approximate.</span></p>
+  <p class="small" id="map-error" hidden>Some map images couldn't load. Check your internet connection. The list still works.</p>
   <div id="club-list">${clubList()}</div>
   <p class="small muted">We list ${C.clubs.length} clubs in the Northeast so far. Distances are straight lines. Check a club's site before you go, since launches move or get canceled for weather.</p>
+  </section>
 </div>`;
   }
 
@@ -711,12 +771,7 @@
     const step = stepById(m.id + "/" + l.id);
     if (isLocked(step)) return viewLocked(step);
     const prev = m.lessons[idx - 1];
-    // Lessons can be taken out of order, so after the last one go back to any
-    // that were skipped before offering the quiz.
-    const nextL = m.lessons[idx + 1] || m.lessons.find(x => x !== l && !state.lessonsDone[m.id + "/" + x.id]);
     const done = state.lessonsDone[m.id + "/" + l.id];
-    const nextHref = nextL ? `#/lesson/${m.id}/${nextL.id}` : `#/quiz/${m.id}`;
-    const nextLabel = nextL ? `Next: ${esc(nextL.title)}` : "Take the course quiz";
 
     return `
 <div class="container page">
@@ -731,7 +786,7 @@
     <div class="lesson-foot">
       ${prev ? `<a class="btn btn-ghost" href="#/lesson/${m.id}/${prev.id}">← ${esc(prev.title)}</a>` : `<span></span>`}
       ${done
-        ? `<a class="btn btn-primary" href="${nextHref}">${nextLabel} →</a>`
+        ? `<a class="btn btn-primary" href="#/module/${m.id}">✓ Completed. Back to course</a>`
         : `<button class="btn btn-primary" data-action="complete-lesson" data-mod="${m.id}" data-lesson="${l.id}">Mark complete ✓</button>`}
     </div>
     ${discussionHtml(m.id + "/" + l.id)}
@@ -1171,12 +1226,14 @@
     else if (a === "login" || a === "signup") html = viewLogin(a === "signup");
     else html = viewNotFound();
 
+    closeClubs();
     app.innerHTML = html;
     // Set before mounting: the simulator measures the space it has.
     document.body.classList.toggle("on-sim", a === "simulator");
-    document.body.classList.toggle("on-flow", a === "course" || a === "altitudes");
+    document.body.classList.toggle("on-flow", ["course", "altitudes", "clubs"].includes(a));
     if (a === "altitudes") window.RC_ALTITUDES.mount(app, { sawStation: () => award("sightseer") });
     if (a === "course") mountFlow();
+    if (a === "clubs") mountClubs();
     if (a !== "simulator" && document.fullscreenElement) document.exitFullscreen();
     renderUserMenu();
     if (a === "simulator") {
@@ -1206,12 +1263,14 @@
     if (keepScroll) window.scrollTo(0, y);
   }
 
-  window.addEventListener("hashchange", () => {
+  window.addEventListener("hashchange", e => {
     // Leaving the quiz resets it, so a return visit starts fresh.
     if (!location.hash.startsWith("#/quiz/")) quiz = null;
     route();
     window.scrollTo({ top: 0, behavior: "instant" });
-    enterPage();
+    // Switching between forum tabs is instant.
+    const forumTab = url => /#\/forum(\/c\/[^/]+)?\/?$/.test(url);
+    if (!(forumTab(e.oldURL) && forumTab(e.newURL))) enterPage();
   });
 
   // Fades the new page in. Pages that scroll also rise a little. Full-window ones, like the simulator, stay put.
@@ -1350,6 +1409,8 @@
 
     else if (act === "print") window.print();
 
+    else if (act === "show-club") clubMarks[el.dataset.club].openPopup();
+
     else if (act === "locate") {
       const sorry = () => toast(`<span class="toast-icon">📍</span><span>We couldn't get your location. Pick the closest city instead.</span>`);
       if (!navigator.geolocation) return sorry();
@@ -1395,7 +1456,8 @@
     here = null;
     state.area = e.target.value;
     save();
-    document.getElementById("club-list").innerHTML = clubList();
+    rerender(true);
+    document.getElementById("club-area").focus({ preventScroll: true });
   });
 
   document.addEventListener("submit", e => {
